@@ -85,8 +85,9 @@ everything, so the app works offline after the first visit.
 `dist/` is plain static files and runs from any HTTPS host. The workflow in
 `.github/workflows/deploy.yml` deploys to Cloudflare Pages, which applies `_headers`:
 
-1. Create a Pages project with **Direct Upload** (the Cloudflare build image can't provide
-   the pinned toolchain, so CI builds and uploads).
+1. Don't create anything in Cloudflare: the first deploy creates the Pages project. Don't
+   connect the repo through Cloudflare's Git integration either; its build image can't
+   provide the pinned toolchain, so CI builds and uploads.
 2. Add repository secrets `CLOUDFLARE_API_TOKEN` (permission "Cloudflare Pages: Edit", this
    account only) and `CLOUDFLARE_ACCOUNT_ID`.
 3. Optionally set repository variables `CF_PAGES_PROJECT` (default `waxseal`) and `SITE_URL`
