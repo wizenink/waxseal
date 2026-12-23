@@ -1,0 +1,12 @@
+{
+  "name": "waxseal: marca de agua para tu DNI",
+  "short_name": "waxseal",
+  "lang": "es",
+  "description": "Marca de agua y tachado de copias del DNI, sin salir de tu dispositivo.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf7fb",
+  "theme_color": "#c026d3",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

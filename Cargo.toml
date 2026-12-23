@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/waxseal-core"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"  # keep target_features for wasm-bindgen; names removed below

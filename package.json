@@ -1,0 +1,22 @@
+{
+  "name": "waxseal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-first, zero-backend PWA for watermarking and redacting ID documents.",
+  "scripts": {
+    "wasm": "bash scripts/build-wasm.sh",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "cargo test --release"
+  },
+  "dependencies": {
+    "pdf-lib": "1.17.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "8.4.4"
+  }
+}

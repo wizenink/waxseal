@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <!--
+      Verifiable privacy: this page may not open any network connection (connect-src 'none'),
+      so fetch/XHR/WebSocket/beacons all fail by construction. Everything it loads is same-origin.
+      'wasm-unsafe-eval' allows compiling WebAssembly only; JS eval stays blocked.
+      Inspect it in DevTools → Network: after the first load you will see no requests at all.
+      The engine worker is started from a blob: URL, so it inherits this policy too, whether or
+      not the host sends headers. frame-ancestors can't be set here; main.ts refuses to run framed.
+    -->
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="description"
+    content="Marca de agua y tachado para las copias de tu DNI, en tu propio dispositivo. No se sube nada." />
+  <meta name="theme-color" content="#f5f2ec" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)" />
+  <title>waxseal</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <script type="module" src="./src/main.ts"></script>
+</head>
+
+<body>
+  <noscript>
+    <p class="noscript">waxseal necesita JavaScript. Funciona enteramente en tu navegador y nunca contacta con un
+      servidor.</p>
+  </noscript>
+</body>
+
+</html>

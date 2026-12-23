@@ -1,0 +1,6 @@
+# Pinned so local builds and CI compile the same .wasm from the same source.
+[toolchain]
+channel = "1.95.0"
+targets = ["wasm32-unknown-unknown"]
+components = ["clippy", "rustfmt"]
+profile = "minimal"
