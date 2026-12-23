@@ -91,7 +91,8 @@ everything, so the app works offline after the first visit.
 2. Add repository secrets `CLOUDFLARE_API_TOKEN` (permission "Cloudflare Pages: Edit", this
    account only) and `CLOUDFLARE_ACCOUNT_ID`.
 3. Optionally set repository variables `CF_PAGES_PROJECT` (default `waxseal`) and `SITE_URL`
-   (a custom domain; default `https://<project>.pages.dev`).
+   (a custom domain). Without `SITE_URL`, the workflow uses the `pages.dev` address Cloudflare
+   assigned, which gets a suffix if another account already took the name.
 4. Create an environment named `production`. Add required reviewers to it if a deploy should
    wait for approval.
 

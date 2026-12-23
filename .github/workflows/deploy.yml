@@ -7,7 +7,8 @@
 #   - Repository secrets: CLOUDFLARE_API_TOKEN (scoped to "Cloudflare Pages: Edit" on this
 #     account only) and CLOUDFLARE_ACCOUNT_ID.
 #   - Repository variables (optional): CF_PAGES_PROJECT (default "waxseal") and SITE_URL
-#     (your custom domain, e.g. https://waxseal.example; default the pages.dev address).
+#     (your custom domain, e.g. https://waxseal.example; default the project's pages.dev
+#     address as Cloudflare reports it).
 #   - An environment named "production" (Settings → Environments). Add required reviewers
 #     there if a deploy should wait for a manual approval.
 #
@@ -110,13 +111,12 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: production
-      url: ${{ vars.SITE_URL || format('https://{0}.pages.dev', vars.CF_PAGES_PROJECT || 'waxseal') }}
+      url: ${{ steps.project.outputs.url }}
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     env:
       PROJECT: ${{ vars.CF_PAGES_PROJECT || 'waxseal' }}
-      SITE_URL: ${{ vars.SITE_URL || format('https://{0}.pages.dev', vars.CF_PAGES_PROJECT || 'waxseal') }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -128,23 +128,36 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       # Creates the Pages project on the first run, so there's nothing to set up in the
-      # dashboard (its Direct Upload flow insists on an upload to create one).
+      # dashboard (its Direct Upload flow insists on an upload to create one). Its address
+      # comes from Cloudflare: if another account already uses the name on pages.dev, the
+      # project gets a suffixed subdomain (waxseal-xyz.pages.dev), so never assume it.
       - name: Ensure the Pages project exists
+        id: project
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CUSTOM_URL: ${{ vars.SITE_URL }}
         run: |
           api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
           auth="Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
-          status=$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$api/$PROJECT")
+          body="$RUNNER_TEMP/project.json"
+          status=$(curl -s -o "$body" -w '%{http_code}' -H "$auth" "$api/$PROJECT")
           case "$status" in
-            200) echo "Pages project '$PROJECT' exists." ;;
+            200)
+              echo "Pages project '$PROJECT' exists in this account."
+              # Uploads to any other branch are previews, not the live site.
+              branch=$(jq -r '.result.production_branch' "$body")
+              [ "$branch" = "main" ] || { echo "::error::Project '$PROJECT' deploys '$branch' to production, not 'main'. Change it under the project's Settings → Builds & deployments, or set CF_PAGES_PROJECT to a new name."; exit 1; } ;;
             404)
               echo "Creating Pages project '$PROJECT'."
-              curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
-                --data "{\"name\":\"$PROJECT\",\"production_branch\":\"main\"}" "$api" > /dev/null ;;
+              curl -fsS -o "$body" -X POST -H "$auth" -H 'Content-Type: application/json' \
+                --data "{\"name\":\"$PROJECT\",\"production_branch\":\"main\"}" "$api" ;;
             *) echo "::error::Cloudflare API returned $status for project '$PROJECT' (check the token and account ID)."; exit 1 ;;
           esac
+          subdomain=$(jq -er '.result.subdomain' "$body") || { echo "::error::No subdomain in the Cloudflare response."; exit 1; }
+          url="${CUSTOM_URL:-https://$subdomain}"
+          echo "Site: $url"
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
 
       - name: Deploy to Cloudflare Pages
         env:
@@ -156,8 +169,10 @@ jobs:
 
       # The live site must be exactly this build, served with the security headers.
       - name: Verify the live site
+        env:
+          SITE_URL: ${{ steps.project.outputs.url }}
         run: |
-          site="${SITE_URL%/}"
+          site="$SITE_URL"
           check() {
             local headers
             headers=$(curl -fsSI "$site/") || return 1
