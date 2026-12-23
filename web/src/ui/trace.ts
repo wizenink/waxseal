@@ -3,7 +3,7 @@
 import type { AnalyzeResult } from '../engine/protocol';
 import type { LedgerEntry } from '../storage/vault';
 import { assess, MIN_PAYLOAD_CONFIDENCE, type Assessment, type Match } from '../verify';
-import { clear, errorMessage, h, pickFile, revokeUrl } from './dom';
+import { clear, errorMessage, explain, h, pickFile, revokeUrl } from './dom';
 import { icon } from './icons';
 import { engine, formatDate, on, state } from './state';
 import { openVaultDialog } from './vault-ui';
@@ -79,7 +79,7 @@ export function createTrace(): { el: HTMLElement; show(): void } {
       last = { file, list, pdf, keyed: !!salt };
       await render();
     } catch (err) {
-      if (session === state.session) clear(result, h('p', { class: 'form-error' }, `No se ha podido leer ${pdf ? 'el PDF' : 'la imagen'}: ${errorMessage(err)}`));
+      if (session === state.session) clear(result, h('p', { class: 'form-error' }, `No se ha podido leer ${pdf ? 'el PDF' : 'la imagen'}: ${explain(err)}`));
     }
   }
 

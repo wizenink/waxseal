@@ -161,9 +161,12 @@ pub fn mark(
     if opts.grain {
         // Proximity to any mark: max of both masks, blurred, rescaled so thin strokes
         // still reach ≈1 at their centre.
-        let mut both = text_mask;
-        both.data.iter_mut().zip(&line_mask.data).for_each(|(a, &b)| *a = a.max(b));
-        let mut prox = both.box_blur((cap_px * 0.3) as usize);
+        // Reuses the text plane and frees the line plane before blurring: at most three
+        // w×h planes (RGBA + two masks) are ever alive. See tests/memory.rs.
+        let mut prox = text_mask;
+        prox.data.iter_mut().zip(&line_mask.data).for_each(|(a, &b)| *a = a.max(b));
+        drop(line_mask);
+        prox.box_blur((cap_px * 0.3) as usize);
         prox.data.iter_mut().for_each(|v| *v = (*v * 3.0).min(1.0));
         filters::grain(px, w, h, &prox, 0.01 + 0.035 * intensity, !opts.grayscale, &mut rng.fork(4));
     }

@@ -25,8 +25,13 @@ import {
 
 const EXPORT_MAX_SIDE = 2000;
 const PREVIEW_MAX_SIDE = 1000;
-/** Sources larger than this are downscaled on load; a card never needs more. */
-const SOURCE_MAX_SIDE = 6000;
+/**
+ * Sources are downscaled to this long side on load. Exports are at most EXPORT_MAX_SIDE
+ * wide, so this still gives a full-size export when the card fills 60 % of the photo, and
+ * a photo costs ~31 MB decoded instead of 108 MB at 6000 px or 190 MB for a 48 MP camera.
+ * Both sides stay decoded while the user works, on phones that are also running a camera.
+ */
+export const SOURCE_MAX_SIDE = 3200;
 const DEFAULT_QUALITY = 0.9;
 
 interface WorkerScope {
@@ -35,13 +40,12 @@ interface WorkerScope {
 }
 const scope = self as unknown as WorkerScope;
 
-let wasmReady = false;
+let wasmMemory: WebAssembly.Memory | null = null;
 function ensureWasm(): void {
-  if (wasmReady) return;
+  if (wasmMemory) return;
   // No fetch: the binary is inlined (see wasmBase64 in vite.config.ts) and compiled
   // synchronously, which workers may do for modules of any size.
-  initSync({ module: Uint8Array.from(atob(wasmBase64), (c) => c.charCodeAt(0)) });
-  wasmReady = true;
+  wasmMemory = initSync({ module: Uint8Array.from(atob(wasmBase64), (c) => c.charCodeAt(0)) }).memory;
 }
 
 /** Decoded, EXIF-oriented sources. Original file bytes are never kept. */
@@ -204,6 +208,9 @@ async function analyzeImage(file: Blob, salt?: Uint8Array): Promise<AnalyzeResul
   }
 }
 
+/** Test builds only: makes the next `times` calls of `method` fail with `message`. */
+const injected = new Map<string, { message: string; times: number }>();
+
 type Handlers = { [M in keyof Methods]: (p: Methods[M][0]) => Methods[M][1] | Promise<Methods[M][1]> };
 const handlers: Handlers = {
   identity,
@@ -212,6 +219,14 @@ const handlers: Handlers = {
   preview,
   process: processImage,
   pdf: (p) => buildPdf(p.pages, p.layout),
+  __fail: (p) => {
+    if (import.meta.env.MODE !== 'test') throw new Error('test only');
+    injected.set(p.method, { message: p.message, times: p.times ?? 1 });
+  },
+  stats: () => ({
+    wasmBytes: wasmMemory?.buffer.byteLength ?? 0,
+    sources: [...sources.values()].map((b) => [b.width, b.height] as [number, number]),
+  }),
   analyze: async (p) => {
     if (!p.pdf) return [await analyzeImage(p.file, p.salt)];
     const results: AnalyzeResult[] = [];
@@ -239,6 +254,10 @@ scope.onmessage = async (ev) => {
   let res: RpcResponse;
   let transfer: Transferable[] = [];
   try {
+    if (import.meta.env.MODE === 'test') {
+      const f = injected.get(method);
+      if (f && f.times-- > 0) throw new Error(f.message);
+    }
     const handler = handlers[method] as (p: unknown) => unknown;
     const result = await handler(params);
     transfer = transferables(result);

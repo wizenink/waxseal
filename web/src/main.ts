@@ -4,6 +4,7 @@ import './styles.css';
 import { createCompose } from './ui/compose';
 import { h } from './ui/dom';
 import { icon, sealMark } from './ui/icons';
+import { purgeExpiredDrafts } from './storage/draft';
 import { introSeen, openIntro } from './ui/onboarding';
 import { createRecords } from './ui/records';
 import { emit, engine, on, state, type View } from './ui/state';
@@ -80,6 +81,8 @@ async function boot(): Promise<void> {
     return;
   }
   await refreshVaultFlags().catch(() => {});
+  // Drafts of tabs that were closed mid-way (see storage/draft.ts).
+  void purgeExpiredDrafts().catch(() => {});
   try {
     state.previewId = await engine.call('identity', { entity: 'preview', timestampMs: 0, salt: state.sessionSalt });
   } catch {
@@ -137,6 +140,8 @@ async function boot(): Promise<void> {
   route();
 
   if (!introSeen()) startIntro();
+  // Test builds only (vite build --mode test): lets the browser tests inspect engine memory.
+  if (import.meta.env.MODE === 'test') Object.assign(window, { __waxseal: { engine, state } });
 }
 
 void boot();

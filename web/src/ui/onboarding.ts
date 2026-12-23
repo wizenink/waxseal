@@ -1,7 +1,8 @@
 // Primera visita: qué hace (demo en vivo), por qué es privado y si quieres llevar registro.
 
 import { coverFrame, ID1_ASPECT } from '../engine/frame';
-import { clear, h, reducedMotion } from './dom';
+import { NOT_LOADED } from '../engine/protocol';
+import { clear, errorMessage, h, reducedMotion } from './dom';
 import { icon, sealMark, type IconName } from './icons';
 import { LatestOnly } from './scheduler';
 import { DNI_MODELS, flatten } from '../presets';
@@ -48,6 +49,7 @@ export function openIntro(opts: IntroOptions): void {
   const demo = h('canvas', { class: 'demo-canvas', width: '1000', height: String(Math.round(1000 / ID1_ASPECT)), role: 'img', 'aria-label': 'El DNI de ejemplo con la marca de agua aplicada' });
   const dctx = demo.getContext('2d');
   let specimen: HTMLCanvasElement | null = null;
+  let specimenBlob: Blob | null = null;
   let marked: ImageBitmap | null = null;
   let demoReady = false;
   const runner = new LatestOnly((busy) => demo.parentElement?.toggleAttribute('data-busy', busy));
@@ -59,7 +61,7 @@ export function openIntro(opts: IntroOptions): void {
     const id = state.previewId;
     const src = specimen;
     runner.request(async () => {
-      const bmp = await engine.call('preview', {
+      const render = () => engine.call('preview', {
         key: DEMO_KEY,
         frame: coverFrame(src.width, src.height),
         text: markText(recipient.value.trim() || 'Destinatario', today(), id.shortId),
@@ -70,6 +72,17 @@ export function openIntro(opts: IntroOptions): void {
         settings: { grayscale: false, normalize: true, intensity: STRENGTH.standard, textScale: 1, microLines: true, grain: true, embedPayload: false },
         maxSide: 1000,
       });
+      let bmp: ImageBitmap;
+      try {
+        bmp = await render().catch(async (err: unknown) => {
+          // The engine frees its memory when the page is hidden; load the specimen again.
+          if (errorMessage(err) !== NOT_LOADED || !specimenBlob) throw err;
+          (await engine.call('load', { key: DEMO_KEY, file: specimenBlob, displayMax: 64 })).display.close();
+          return render();
+        });
+      } catch {
+        return; // the demo is decoration: leave the plain specimen on screen
+      }
       marked?.close();
       marked = bmp;
       if (!holding) dctx?.drawImage(bmp, 0, 0, demo.width, demo.height);
@@ -98,7 +111,10 @@ export function openIntro(opts: IntroOptions): void {
       if (!marked) dctx?.drawImage(c, 0, 0, demo.width, demo.height);
       return canvasBlob(c);
     })
-    .then((blob) => engine.call('load', { key: DEMO_KEY, file: blob, displayMax: 64 }))
+    .then((blob) => {
+      specimenBlob = blob;
+      return engine.call('load', { key: DEMO_KEY, file: blob, displayMax: 64 });
+    })
     .then((r) => {
       r.display.close();
       demoReady = true;

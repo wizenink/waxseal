@@ -1,4 +1,5 @@
-# Builds and tests every push and pull request; deploys main to Cloudflare Pages.
+# Builds and tests (Rust, then the app in a browser) every push and pull request;
+# deploys main to Cloudflare Pages only when everything passed.
 #
 # Setup (once):
 #   - Nothing to create in Cloudflare: the deploy job creates the Pages project on its first
@@ -82,6 +83,23 @@ jobs:
 
       - name: Build
         run: npm run build # WASM → typecheck → Vite
+
+      # The production bundle again in test mode (same code and CSP, plus a test hook),
+      # driven through real flows in Chromium, desktop and phone (touch, camera button).
+      - name: Browser tests
+        run: |
+          npx tsc --noEmit -p e2e
+          npx vite build --mode test --outDir ../dist-test
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Keep the browser test traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-traces
+          path: test-results
+          retention-days: 14
 
       - name: Hash the build
         run: |

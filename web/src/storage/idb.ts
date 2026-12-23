@@ -1,13 +1,13 @@
-// Minimal promise wrapper over IndexedDB. Three stores:
-//   meta   - out-of-line keys (vault header)
-//   ledger - { id, sealed }   encrypted export records
-//   images - { id, sealed }   encrypted source images (opt-in)
-
-const DB_NAME = 'waxseal';
-const DB_VERSION = 1;
-export type StoreName = 'meta' | 'ledger' | 'images';
-
-let dbPromise: Promise<IDBDatabase> | null = null;
+// Minimal promise wrapper over IndexedDB. Two databases:
+//
+//   waxseal        the records (vault)
+//     meta   - out-of-line keys (vault header)
+//     ledger - { id, sealed }   encrypted export records
+//     images - { id, sealed }   encrypted source images (opt-in)
+//
+//   waxseal-draft  the photos being worked on, so a tab the browser reloads (Android
+//                  does this to free memory while the camera app is open) gets them back
+//     drafts - { id, savedAt, sealed… }   encrypted with a key that lives in sessionStorage
 
 function request<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -16,56 +16,76 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
-export function openDb(): Promise<IDBDatabase> {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB_NAME, DB_VERSION);
-    r.onupgradeneeded = () => {
-      const db = r.result;
-      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
-      if (!db.objectStoreNames.contains('ledger')) db.createObjectStore('ledger', { keyPath: 'id' });
-      if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'id' });
-    };
-    r.onsuccess = () => {
-      r.result.onversionchange = () => r.result.close();
-      resolve(r.result);
-    };
-    r.onerror = () => {
-      dbPromise = null;
-      reject(r.error ?? new Error('cannot open IndexedDB'));
-    };
-  });
-  return dbPromise;
+class Database<S extends string> {
+  private dbPromise: Promise<IDBDatabase> | null = null;
+
+  constructor(
+    private readonly name: string,
+    private readonly version: number,
+    private readonly stores: Record<S, string | null>,
+  ) {}
+
+  private open(): Promise<IDBDatabase> {
+    this.dbPromise ??= new Promise((resolve, reject) => {
+      const r = indexedDB.open(this.name, this.version);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        for (const [store, keyPath] of Object.entries(this.stores) as [S, string | null][]) {
+          if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, keyPath ? { keyPath } : undefined);
+        }
+      };
+      r.onsuccess = () => {
+        r.result.onversionchange = () => {
+          r.result.close();
+          this.dbPromise = null;
+        };
+        resolve(r.result);
+      };
+      r.onerror = () => {
+        this.dbPromise = null;
+        reject(r.error ?? new Error('cannot open IndexedDB'));
+      };
+    });
+    return this.dbPromise;
+  }
+
+  /** Runs `fn` in a transaction and resolves when the transaction commits, not merely when the request succeeds. */
+  private async tx<T>(store: S, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(store, mode);
+      let result: T;
+      request(fn(t.objectStore(store))).then((v) => (result = v), reject);
+      t.oncomplete = () => resolve(result);
+      t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'));
+      t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  get = <T>(store: S, key: IDBValidKey) => this.tx(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
+  getAll = <T>(store: S) => this.tx(store, 'readonly', (s) => s.getAll() as IDBRequest<T[]>);
+  put = (store: S, value: unknown, key?: IDBValidKey) => this.tx(store, 'readwrite', (s) => s.put(value, key));
+  delete = (store: S, key: IDBValidKey) => this.tx(store, 'readwrite', (s) => s.delete(key));
+  clear = (store: S) => this.tx(store, 'readwrite', (s) => s.clear());
+
+  /** Deletes the whole database. */
+  async wipe(): Promise<void> {
+    if (this.dbPromise) (await this.dbPromise.catch(() => null))?.close();
+    this.dbPromise = null;
+    await new Promise<void>((resolve, reject) => {
+      const r = indexedDB.deleteDatabase(this.name);
+      r.onsuccess = () => resolve();
+      r.onerror = () => reject(r.error ?? new Error('cannot delete IndexedDB'));
+      r.onblocked = () => reject(new Error('cierra las demás pestañas de waxseal y vuelve a intentarlo'));
+    });
+  }
 }
 
-/** Runs `fn` in a transaction and resolves when the transaction commits, not merely when the request succeeds. */
-async function tx<T>(store: StoreName, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(store, mode);
-    let result: T;
-    request(fn(t.objectStore(store))).then((v) => (result = v), reject);
-    t.oncomplete = () => resolve(result);
-    t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'));
-    t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'));
-  });
-}
+export type StoreName = 'meta' | 'ledger' | 'images';
+export const idb = new Database<StoreName>('waxseal', 1, { meta: null, ledger: 'id', images: 'id' });
+export const draftDb = new Database<'drafts'>('waxseal-draft', 1, { drafts: 'id' });
 
-export const idb = {
-  get: <T>(store: StoreName, key: IDBValidKey) => tx(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>),
-  getAll: <T>(store: StoreName) => tx(store, 'readonly', (s) => s.getAll() as IDBRequest<T[]>),
-  put: (store: StoreName, value: unknown, key?: IDBValidKey) => tx(store, 'readwrite', (s) => s.put(value, key)),
-  delete: (store: StoreName, key: IDBValidKey) => tx(store, 'readwrite', (s) => s.delete(key)),
-  clear: (store: StoreName) => tx(store, 'readwrite', (s) => s.clear()),
-};
-
-/** Deletes the whole database. */
-export async function wipeDatabase(): Promise<void> {
-  if (dbPromise) (await dbPromise).close();
-  dbPromise = null;
-  await new Promise<void>((resolve, reject) => {
-    const r = indexedDB.deleteDatabase(DB_NAME);
-    r.onsuccess = () => resolve();
-    r.onerror = () => reject(r.error ?? new Error('cannot delete IndexedDB'));
-    r.onblocked = () => reject(new Error('cierra las demás pestañas de waxseal y vuelve a intentarlo'));
-  });
+/** Deletes the records database. */
+export function wipeDatabase(): Promise<void> {
+  return idb.wipe();
 }

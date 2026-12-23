@@ -103,6 +103,14 @@ export interface Methods {
   /** One result per image: a PDF yields each embedded JPEG (front and back). */
   /** `salt`: the unlocked vault's secret, needed to read copies made with that vault. */
   analyze: [{ file: Blob; pdf?: boolean; salt?: Uint8Array }, AnalyzeResult[]];
+  /** Memory diagnostics, used by the tests: WASM heap size and decoded source sizes. */
+  stats: [void, EngineStats];
+  /** Test builds only: the next `times` (default 1) calls of `method` fail with `message`. */
+  __fail: [{ method: Method; message: string; times?: number }, void];
+}
+export interface EngineStats {
+  wasmBytes: number;
+  sources: [number, number][];
 }
 export type Method = keyof Methods;
 

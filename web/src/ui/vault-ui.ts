@@ -1,6 +1,7 @@
 // Records (vault) lifecycle: setup, unlock, lock, erase. Plus the dialog and the
 // inline forms reused by onboarding and the Records view.
 
+import { wipeDrafts } from '../storage/draft';
 import { Vault, WrongPassphraseError } from '../storage/vault';
 import { clear, errorMessage, h } from './dom';
 import { icon } from './icons';
@@ -55,6 +56,7 @@ export function lockVault(): void {
 export async function eraseEverything(): Promise<void> {
   lockVault();
   await Vault.destroy();
+  await wipeDrafts();
   state.vaultExists = false;
   state.savedCard = false;
   emit('vault');

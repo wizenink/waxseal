@@ -53,16 +53,16 @@ impl Mask {
         }
     }
 
-    /// Separable box blur with clamped edges, O(w·h) regardless of radius.
-    pub fn box_blur(&self, r: usize) -> Mask {
+    /// Separable box blur with clamped edges, in place, O(w·h) regardless of radius.
+    /// Needs one scratch plane: the pipeline's peak memory is set by how many planes
+    /// are alive at once, so the blur must not hold a second output plane.
+    pub fn box_blur(&mut self, r: usize) {
         if r == 0 {
-            return self.clone();
+            return;
         }
         let mut tmp = vec![0.0; self.data.len()];
-        let mut out = Mask::new(self.w, self.h);
         blur_pass(&self.data, &mut tmp, self.w, self.h, 1, self.w, r);
-        blur_pass(&tmp, &mut out.data, self.h, self.w, self.w, 1, r);
-        out
+        blur_pass(&tmp, &mut self.data, self.h, self.w, self.w, 1, r);
     }
 }
 
@@ -107,7 +107,7 @@ mod tests {
     fn blur_preserves_mass_on_flat_field() {
         let mut m = Mask::new(20, 10);
         m.data.iter_mut().for_each(|v| *v = 0.5);
-        let b = m.box_blur(3);
-        assert!(b.data.iter().all(|&v| (v - 0.5).abs() < 1e-5));
+        m.box_blur(3);
+        assert!(m.data.iter().all(|&v| (v - 0.5).abs() < 1e-5));
     }
 }

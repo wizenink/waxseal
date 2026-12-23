@@ -27,6 +27,12 @@ It is a zero-backend PWA with a Spanish interface. Nothing leaves the device. Th
 - **Wiped when locked.** Locking (by hand or after 15 minutes idle), erasing or finishing a
   copy drops every photo, preview, result and decrypted record from the tab, and terminates
   the worker together with its WASM memory.
+- **Survives a reload, briefly.** Phones kill background tabs to free memory, and opening the
+  camera puts the browser in the background. So while photos are loaded, an encrypted draft
+  (AES-256-GCM, photos plus framing and settings) is kept in IndexedDB. Its key is random and
+  lives in `sessionStorage`: only this tab can read it, across reloads but not after the tab
+  is closed. The draft is deleted on finishing, locking or erasing, and any draft older than
+  30 minutes is deleted at the next start. See `web/src/storage/draft.ts`.
 
 ## Layout
 
@@ -42,10 +48,12 @@ crates/waxseal-core/              Rust → WASM engine (RGBA in, RGBA out; no im
   src/hash.rs                     exact box resampler, dHash, pHash
   src/stego.rs                    invisible 64-bit DCT payload (embed / extract)
   tests/pipeline.rs               JPEG + resize leak path, keyed layout, malformed input
+  tests/memory.rs                 peak heap budget of the pipeline (counting allocator)
   tests/stego_bench.rs            robustness benchmark on real cards (ignored by default)
 scripts/build-wasm.sh             cargo → wasm-bindgen (→ wasm-opt if installed)
 scripts/hash-dist.sh              SHA-256 of every built file, to check a deploy
-.github/workflows/deploy.yml      test, build, deploy to Cloudflare Pages, verify live site
+.github/workflows/deploy.yml      test, build, browser tests, deploy, verify live site
+playwright.config.ts, e2e/        browser tests (desktop and phone profiles)
 vite.config.ts                    WASM-as-base64 plugin, dev CSP relax, SW precache list
 web/
   index.html                      strict CSP meta, app shell
@@ -58,7 +66,7 @@ web/
   src/engine/worker.ts            decode → frame → WASM → EXIF-free JPEG; analysis
   src/engine/pdf.ts               PDF export (card size or A4); JPEG extraction for Rastrear
   src/engine/client.ts            typed promise RPC to the inlined worker
-  src/storage/                    crypto, IndexedDB wrapper, vault
+  src/storage/                    crypto, IndexedDB wrapper, vault, reload draft
   src/ui/                         Nueva copia, Registro, Rastrear, onboarding, vault dialogs
 ```
 
@@ -71,7 +79,20 @@ npm install
 npm run dev        # builds WASM, then Vite dev server (CSP relaxed for HMR)
 npm run build      # WASM → typecheck → dist/
 npm test           # Rust unit + integration tests
+npm run test:e2e   # WASM → test-mode bundle → Playwright (first: npx playwright install chromium)
 ```
+
+The browser tests run the production bundle built with `--mode test` into `dist-test/`: the
+same code and CSP, plus a `window.__waxseal` hook to read engine memory and inject failures.
+They cover, on a desktop and a touch-phone profile:
+
+- both sides: adding the back keeps the front; replacing or switching sides keeps both;
+- reloads: a tab killed while the camera is open gets its photos, framing, step and settings
+  back; other tabs don't; finishing, locking and the 30-minute expiry delete the draft;
+- memory: two 48 MP photos through previews and exports stay within budget (sources at most
+  3200 px, WASM heap at most 48 MiB), the engine holds no photos while the picker is open,
+  and out-of-memory errors restart the engine and retry, or explain themselves;
+- the whole loop: records on, copies for two recipients, the leaked PDF traced to the right one.
 
 Optional: [binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` on the `PATH`
 shrinks the engine from ~133 KB to ~123 KB (~54 KB gzipped). CI uses `version_134.a`.
@@ -186,8 +207,9 @@ Spain's, published on Wikimedia Commons as public domain ("Spanish ID card (fron
 - *Suave* strength keeps the mark subtle at the cost of robustness: its hidden code often
   doesn't survive a screenshot plus recompression.
 - Rastrear analyses the image as given: no manual framing or search over crop and rotation.
-- Images are decoded at full resolution before downscaling, so a very large photo needs a lot
-  of memory.
+- Photos are kept at most 3200 px on the long side. That is a full 2000 px export when the
+  card fills 60 % of the photo, less when it is smaller in the frame. Decoding still happens
+  at full resolution first, so a very large photo briefly needs a lot of memory.
 - HEIC decoding depends on the browser (Safari yes, Chrome no).
 - Canvas anti-fingerprinting (e.g. Firefox `resistFingerprinting`) can perturb pixel reads.
 - The watermark font has no `ß`; it prints as `S`.

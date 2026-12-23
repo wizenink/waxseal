@@ -3,3 +3,6 @@
 /dist
 /web/src/wasm/pkg
 .DS_Store
+/dist-test
+/test-results
+/playwright-report

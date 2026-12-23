@@ -8,14 +8,18 @@
     "wasm": "bash scripts/build-wasm.sh",
     "dev": "npm run wasm && vite",
     "build": "npm run wasm && tsc --noEmit && vite build",
+    "build:test": "npm run wasm && tsc --noEmit && vite build --mode test --outDir ../dist-test",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "test": "cargo test --release"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "test": "cargo test --release",
+    "test:e2e": "npm run build:test && playwright test"
   },
   "dependencies": {
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
     "typescript": "5.9.3",
     "vite": "8.4.4"
   }

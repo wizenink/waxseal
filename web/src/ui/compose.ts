@@ -1,10 +1,12 @@
 // "Nueva copia": DNI → Destinatario → Copia.
 
+import { isMemoryError } from '../engine/errors';
 import { applyFrame, coverFrame, type Frame } from '../engine/frame';
 import { NOT_LOADED, type IdentityResult, type PdfPage, type ProcessResult, type RenderParams, type Side } from '../engine/protocol';
 import { DNI_MODELS, flatten, MODEL_ORDER, type DniModel } from '../presets';
+import { clearDraft, loadDraft, saveDraft } from '../storage/draft';
 import type { LedgerEntry } from '../storage/vault';
-import { clear, coarsePointer, download, errorMessage, h, nextId, pickFile, revokeAllUrls, type Child } from './dom';
+import { clear, coarsePointer, download, errorMessage, explain, h, nextId, pickFile, revokeAllUrls, type Child } from './dom';
 import { icon, modelArt, type IconName } from './icons';
 import { LatestOnly } from './scheduler';
 import { specimenFile } from './specimen';
@@ -46,9 +48,42 @@ interface SavedMeta {
   model?: DniModel;
 }
 
+/** What a reloaded tab gets back (see storage/draft.ts). Photos travel separately. */
+interface DraftInfo {
+  v: 1;
+  step: Step;
+  side: Side;
+  model: DniModel;
+  entity: string;
+  date: string;
+  strength: Strength;
+  grayscale: boolean;
+  microLines: boolean;
+  grain: boolean;
+  invisibleId: boolean;
+  format: Format;
+  sides: Partial<Record<Side, SavedMeta>>;
+}
+
+/**
+ * Saved framing for a photo of `width × height`. Framing saved against another
+ * resolution of the same photo (an older build decoded it larger) is scaled to fit.
+ */
+export function fitMeta(meta: SavedMeta, width: number, height: number): SavedMeta | null {
+  if (!meta || !(meta.width > 0 && meta.height > 0) || !meta.frame) return null;
+  if (meta.width === width && meta.height === height) return meta;
+  if (Math.abs(meta.width / meta.height - width / height) > 0.01) return null;
+  const k = width / meta.width;
+  const f = meta.frame;
+  return { ...meta, width, height, frame: { cx: f.cx * k, cy: f.cy * k, width: f.width * k, angle: f.angle } };
+}
+
 export function createCompose(): HTMLElement {
   const stage = new Stage({
-    onFrame: () => renderSideTabs(),
+    onFrame: () => {
+      renderSideTabs();
+      scheduleDraft();
+    },
     onBoxes: (final) => {
       requestPreview(final ? 0 : 40);
       if (final) renderTools();
@@ -121,9 +156,10 @@ export function createCompose(): HTMLElement {
         boxes: defaultBoxes(side),
         preview: null,
       };
-      if (meta && meta.width === r.width && meta.height === r.height) {
-        if (meta.model && meta.model in DNI_MODELS) state.model = meta.model;
-        Object.assign(s, { frame: meta.frame, quarter: meta.quarter, fine: meta.fine, boxes: meta.boxes });
+      const fitted = meta ? fitMeta(meta, r.width, r.height) : null;
+      if (fitted) {
+        if (fitted.model && fitted.model in DNI_MODELS) state.model = fitted.model;
+        Object.assign(s, { frame: fitted.frame, quarter: fitted.quarter, fine: fitted.fine, boxes: fitted.boxes });
       }
       state.sides[side] = s;
       state.side = side;
@@ -131,10 +167,17 @@ export function createCompose(): HTMLElement {
       if (!meta && state.step !== 1) state.step = 1;
       emit('sides', 'step');
       return true;
-    } catch {
+    } catch (err) {
       const name = file instanceof File ? file.name : '';
       const heic = /\.hei[cf]$/i.test(name) || /hei[cf]/i.test(file.type);
-      toast(heic ? 'Este navegador no abre fotos HEIC. Prueba con Safari o guarda la foto como JPEG.' : 'No se ha podido abrir la imagen. Prueba con un JPEG o un PNG.', 'error');
+      toast(
+        isMemoryError(err)
+          ? `No se ha podido abrir la imagen: ${explain(err)}.`
+          : heic
+            ? 'Este navegador no abre fotos HEIC. Prueba con Safari o guarda la foto como JPEG.'
+            : 'No se ha podido abrir la imagen. Prueba con un JPEG o un PNG.',
+        'error',
+      );
       return false;
     } finally {
       stage.setBusy(false);
@@ -142,6 +185,14 @@ export function createCompose(): HTMLElement {
   }
 
   async function choose(side: Side, camera = false): Promise<void> {
+    // The camera app takes the foreground and the memory with it, and a phone may kill
+    // this tab to get it. Hand back the engine's memory first, and make sure the photos
+    // already added are in the draft, so a reload brings them back.
+    void persistDraft();
+    if (!state.busy) {
+      previews.cancel();
+      engine.release();
+    }
     const file = await pickFile('image/*', camera ? 'environment' : undefined);
     if (file) await loadSide(side, file);
   }
@@ -221,6 +272,7 @@ export function createCompose(): HTMLElement {
     applyAngle(s);
     stage.draw();
     renderSideTabs();
+    scheduleDraft();
   }
 
   function rotate(s: SideState, dir: 1 | -1): void {
@@ -261,6 +313,8 @@ export function createCompose(): HTMLElement {
     if (!s || !id || state.step === 1 || state.result) return;
     const p = params(s, previewText(), id, false);
     p.maxSide = Math.round(Math.min(1400, Math.max(480, stage.el.clientWidth * Math.min(devicePixelRatio || 1, 2))));
+    scheduleDraft();
+    const session = state.session;
     previews.request(async () => {
       const live = () => state.sides[s.side] === s;
       if (!live()) return;
@@ -271,7 +325,7 @@ export function createCompose(): HTMLElement {
         s.preview = bmp;
         if (currentSide() === s && state.step !== 1 && !state.result) stage.setBitmap(bmp);
       } catch (err) {
-        if (live()) toast(`No se ha podido generar la vista previa: ${errorMessage(err)}`, 'error');
+        if (live() && session === state.session) toast(`No se ha podido generar la vista previa: ${explain(err)}`, 'error');
       }
     }, delay);
   }
@@ -380,7 +434,7 @@ export function createCompose(): HTMLElement {
       if (!coarsePointer()) downloadResult();
       emit('result');
     } catch (err) {
-      if (session === state.session) toast(`No se ha podido crear la copia: ${errorMessage(err)}`, 'error');
+      if (session === state.session) toast(`No se ha podido crear la copia: ${explain(err)}`, 'error');
     } finally {
       state.busy = false;
       emit('busy');
@@ -401,10 +455,89 @@ export function createCompose(): HTMLElement {
 
   // Every wipe (finish, lock, idle lock, erase) drops the photos, previews and exports.
   on('wipe', () => {
+    clearTimeout(draftTimer);
+    void clearDraft().catch(() => {});
     previews.cancel();
     clearResult();
     for (const side of SIDES) releaseSide(side);
     revokeAllUrls();
+  });
+
+  // ───────────── draft (survives a reload of this tab) ─────────────
+
+  let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleDraft(delay = 400): void {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => void persistDraft(), delay);
+  }
+
+  function persistDraft(): Promise<void> {
+    clearTimeout(draftTimer);
+    const images: Record<string, Blob> = {};
+    const sides: Partial<Record<Side, SavedMeta>> = {};
+    for (const side of SIDES) {
+      const s = state.sides[side];
+      if (!s) continue;
+      images[side] = s.file;
+      sides[side] = { width: s.width, height: s.height, frame: { ...s.frame }, quarter: s.quarter, fine: s.fine, boxes: s.boxes, model: state.model };
+    }
+    if (!sides.front && !sides.back) return clearDraft().catch(() => {});
+    const info: DraftInfo = {
+      v: 1,
+      step: state.step,
+      side: state.side,
+      model: state.model,
+      entity: state.entity,
+      date: state.date,
+      strength: state.strength,
+      grayscale: state.grayscale,
+      microLines: state.microLines,
+      grain: state.grain,
+      invisibleId: state.invisibleId,
+      format: state.format,
+      sides,
+    };
+    return saveDraft(info, images).catch(() => {});
+  }
+
+  /** Brings back the photos and settings of this tab after the browser reloaded it. */
+  async function restoreDraft(): Promise<void> {
+    const session = state.session;
+    const d = await loadDraft<DraftInfo>().catch(() => null);
+    if (!d || d.info?.v !== 1 || session !== state.session || state.sides.front || state.sides.back) return;
+    const i = d.info;
+    let restored = 0;
+    for (const side of SIDES) {
+      const blob = d.images[side];
+      const meta = i.sides?.[side];
+      if (blob && meta && session === state.session && !state.sides[side] && (await loadSide(side, blob, meta))) restored++;
+    }
+    if (!restored || session !== state.session) return;
+    const pick = <T>(v: unknown, ok: readonly T[], fallback: T): T => (ok.includes(v as T) ? (v as T) : fallback);
+    if (typeof i.entity === 'string') state.entity = i.entity.slice(0, 60);
+    if (typeof i.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(i.date)) state.date = i.date;
+    state.strength = pick(i.strength, ['light', 'standard', 'strong'] as const, state.strength);
+    state.format = pick(i.format, ['pdf-a4', 'pdf-card', 'jpeg'] as const, state.format);
+    for (const k of ['grayscale', 'microLines', 'grain', 'invisibleId'] as const) if (typeof i[k] === 'boolean') state[k] = i[k];
+    state.side = state.sides[i.side] ? i.side : 'front';
+    const step = pick(i.step, [1, 2, 3] as const, 1);
+    state.step = canReach(step) ? step : 1;
+    emit('sides', 'step');
+    toast('Hemos recuperado las fotos que habías añadido.');
+  }
+
+  // A hidden page is the one a phone kills first: save the draft, free the engine.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') return;
+    if (state.sides.front || state.sides.back) void persistDraft();
+    if (!state.busy) {
+      previews.cancel();
+      engine.release();
+    }
+  });
+  addEventListener('pagehide', () => {
+    if (state.sides.front || state.sides.back) void persistDraft();
   });
 
   // ───────────── small components ─────────────
@@ -567,7 +700,10 @@ export function createCompose(): HTMLElement {
         applyAngle(s);
         stage.draw();
       });
-      slider.addEventListener('change', () => renderSideTabs());
+      slider.addEventListener('change', () => {
+        renderSideTabs();
+        scheduleDraft();
+      });
       slider.addEventListener('dblclick', () => {
         slider.value = '0';
         slider.dispatchEvent(new Event('input'));
@@ -780,6 +916,7 @@ export function createCompose(): HTMLElement {
         toggle('Grano', 'Un ruido sutil alrededor de las marcas que impide suavizarlas.', state.grain, (v) => set(() => (state.grain = v))()),
         toggle('Código oculto', 'Un código invisible que resiste cambios de tamaño y recompresión. Se aplica al crear la copia.', state.invisibleId, (v) => {
           state.invisibleId = v;
+          scheduleDraft();
         }),
       ),
       actions(back(1), next),
@@ -788,7 +925,10 @@ export function createCompose(): HTMLElement {
 
   function formatOption(value: Format, title: string, desc: string, glyph: IconName): HTMLElement {
     const input = h('input', { type: 'radio', name: 'format', value, checked: state.format === value, class: 'sr-only' });
-    input.addEventListener('change', () => (state.format = value));
+    input.addEventListener('change', () => {
+      state.format = value;
+      scheduleDraft();
+    });
     return h('label', { class: 'option' }, input, h('span', { class: 'option-icon' }, icon(glyph)), h('span', { class: 'option-text' }, h('span', { class: 'option-title' }, title), h('span', { class: 'option-desc' }, desc)));
   }
 
@@ -915,6 +1055,10 @@ export function createCompose(): HTMLElement {
     if (state.view === 'new') stage.draw();
   });
 
+  on('sides', () => scheduleDraft());
+  on('step', () => scheduleDraft());
+
   renderAll();
+  void restoreDraft();
   return root;
 }

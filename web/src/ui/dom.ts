@@ -1,6 +1,8 @@
 // Tiny DOM builder. No inline `style` attributes anywhere (CSP style-src 'self');
 // dynamic geometry goes through the CSSOM (`el.style.x = …`), which CSP allows.
 
+import { isMemoryError } from '../engine/errors';
+
 export type Child = Node | string | number | null | undefined | false | Child[];
 type Attrs = Record<string, unknown>;
 
@@ -79,4 +81,9 @@ export function revokeAllUrls(): void {
 
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** An error as the user should read it, lower-case, to follow "No se ha podido …: ". */
+export function explain(err: unknown): string {
+  return isMemoryError(err) ? 'el dispositivo se ha quedado sin memoria. Cierra otras apps o pestañas y vuelve a intentarlo' : errorMessage(err);
 }
