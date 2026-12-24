@@ -808,6 +808,20 @@ details.more > .toggle-row:first-of-type {
   width: 16px;
   height: 16px;
 }
+.foot-links {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.foot-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.foot-source .icon {
+  width: 16px;
+  height: 16px;
+}
 
 /* ───────────── compose ───────────── */
 

@@ -12,6 +12,9 @@ import { mountToasts } from './ui/toast';
 import { createTrace } from './ui/trace';
 import { openVaultDialog, refreshVaultFlags } from './ui/vault-ui';
 
+/** Where the code lives, for anyone who wants to read or check it. */
+const SOURCE_URL = 'https://github.com/wizenink/waxseal';
+
 // ───────────── install prompt (Chromium) ─────────────
 interface InstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -118,7 +121,12 @@ async function boot(): Promise<void> {
         'div',
         { class: 'foot-inner' },
         h('p', { class: 'foot-claim' }, icon('noNetwork'), h('span', null, 'Funciona enteramente en el navegador. Esta página no tiene permiso para conectarse a la red.')),
-        h('button', { type: 'button', class: 'link', onclick: startIntro }, 'Cómo funciona'),
+        h(
+          'div',
+          { class: 'foot-links' },
+          h('button', { type: 'button', class: 'link', onclick: startIntro }, 'Cómo funciona'),
+          h('a', { class: 'link foot-source', href: SOURCE_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('code'), 'Código fuente'),
+        ),
       ),
     ),
   );
