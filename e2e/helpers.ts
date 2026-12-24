@@ -247,7 +247,7 @@ export async function createCopy(page: Page): Promise<{ name: string; bytes: Buf
   await page.getByRole('button', { name: 'Crear copia' }).click();
   await expect(page.getByRole('heading', { name: 'Tu copia está lista' })).toBeVisible({ timeout: 60_000 });
   // Phones show Download/Share instead of downloading straight away.
-  if (await isPhone(page)) await page.getByRole('button', { name: /^Descargar/ }).click();
+  if (await isPhone(page)) await page.getByRole('button', { name: /^Descargar (PDF|imagen|imágenes)$/ }).click();
   await expect.poll(() => files.length, { timeout: 15_000 }).toBeGreaterThan(0);
   page.off('download', onDownload);
   return files;

@@ -35,7 +35,7 @@ import {
   type Strength,
 } from './state';
 import { toast } from './toast';
-import { openVaultDialog } from './vault-ui';
+import { downloadBackupNow, openVaultDialog, unbackedCount } from './vault-ui';
 
 const SIDES: readonly Side[] = ['front', 'back'];
 const SIDE_LABEL: Record<Side, string> = { front: 'Anverso', back: 'Reverso' };
@@ -690,6 +690,9 @@ export function createCompose(): HTMLElement {
 
   function dropContent(side: Side): HTMLElement {
     const coarse = coarsePointer();
+    // A tablet with a trackpad reports a fine primary pointer but still has its touch
+    // screen and rear camera: offer the camera there too, just not as the main button.
+    const touch = coarse || matchMedia('(any-pointer: coarse)').matches;
     const saved =
       side === 'front' && state.savedCard
         ? state.vault
@@ -710,7 +713,7 @@ export function createCompose(): HTMLElement {
       h(
         'div',
         { class: 'drop-actions' },
-        coarse ? h('button', { type: 'button', class: 'btn btn-primary', onclick: () => void choose(side, true) }, icon('camera'), 'Hacer foto') : null,
+        touch ? h('button', { type: 'button', class: coarse ? 'btn btn-primary' : 'btn', onclick: () => void choose(side, true) }, icon('camera'), 'Hacer foto') : null,
         h('button', { type: 'button', class: coarse ? 'btn' : 'btn btn-primary', onclick: () => void choose(side) }, icon('upload'), 'Elegir imagen'),
         saved,
       ),
@@ -1146,6 +1149,7 @@ export function createCompose(): HTMLElement {
               h('span', null, h('strong', null, 'No anotada en el registro. '), 'Rastrear podrá leer su código, pero no decir para quién era. Si la querías anotada, crea otra con el registro desbloqueado.'),
             ),
       ),
+      backupNudge(r),
       r.downloaded
         ? h('p', { class: 'receipt-note', 'data-downloaded': '' }, icon('download'), h('span', null, `Descarga iniciada: busca ${what} en tu carpeta de descargas.`))
         : null,
@@ -1157,6 +1161,32 @@ export function createCompose(): HTMLElement {
         h('button', { type: 'button', class: 'btn', onclick: anotherCopy }, 'Otra copia para otra persona'),
       ),
     ];
+  }
+
+  /**
+   * Right after recording a copy is when its backup matters: copies made since the last
+   * backup live only on this device. Filled in once the count is known.
+   */
+  function backupNudge(r: NonNullable<typeof state.result>): HTMLElement | null {
+    if (!r.logged) return null;
+    const el = h('div', { class: 'note note-quiet', 'data-backup-nudge': '', hidden: true });
+    const fill = async () => {
+      const n = await unbackedCount().catch(() => 0);
+      if (state.result !== r || !n) return void (el.hidden = true);
+      clear(
+        el,
+        icon('info'),
+        h(
+          'div',
+          { class: 'note-body' },
+          h('span', null, n === 1 ? 'Esta copia solo está anotada en este dispositivo. ' : `${n} copias anotadas solo están en este dispositivo. `, 'Si lo pierdes, no podrás saber para quién eran.'),
+          h('button', { type: 'button', class: 'btn btn-sm', onclick: async () => (await downloadBackupNow()) && void fill() }, icon('download'), 'Descargar copia de seguridad'),
+        ),
+      );
+      el.hidden = false;
+    };
+    void fill();
+    return el;
   }
 
   function renderPanel(): void {

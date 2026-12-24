@@ -1,13 +1,13 @@
 // Records: the encrypted list of copies made on this device.
 
-import { exportBackup, lastBackupAt } from '../storage/backup';
+import { lastBackupAt } from '../storage/backup';
 import type { LedgerEntry } from '../storage/vault';
-import { clear, download, errorMessage, h, nextId } from './dom';
+import { clear, errorMessage, h, nextId } from './dom';
 import { icon } from './icons';
 import { formatDate, on, state } from './state';
 import { copyIdButton } from './copy';
 import { toast } from './toast';
-import { openVaultDialog, startRestore, unlockForm } from './vault-ui';
+import { downloadBackupNow, openVaultDialog, startRestore, unlockForm } from './vault-ui';
 
 const FORMAT_NAME: Record<string, string> = { 'pdf-a4': 'PDF A4', 'pdf-card': 'PDF tarjeta', jpeg: 'Imágenes' };
 
@@ -156,16 +156,7 @@ export function createRecords(): { el: HTMLElement; show(): void } {
   }
 
   async function backup(): Promise<void> {
-    const vault = state.vault;
-    if (!vault) return;
-    try {
-      const { blob, name } = await exportBackup(vault);
-      download(blob, name);
-      toast('Copia de seguridad descargada. Guárdala fuera de este dispositivo.');
-      await show();
-    } catch (err) {
-      toast(`No se ha podido hacer la copia de seguridad: ${errorMessage(err)}.`, 'error');
-    }
+    if (await downloadBackupNow()) await show();
   }
 
   // Decrypted entries never outlive the unlock: drop them and their DOM on every lock,

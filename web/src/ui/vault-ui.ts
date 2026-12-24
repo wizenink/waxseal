@@ -1,21 +1,52 @@
 // Records (vault) lifecycle: setup, unlock, lock, erase. Plus the dialog and the
 // inline forms reused by onboarding and the Records view.
 
-import { BackupFileError, readBackup, relationTo, restoreBackup, type Backup, type Relation } from '../storage/backup';
+import { BackupFileError, exportBackup, lastBackupAt, readBackup, relationTo, restoreBackup, type Backup, type Relation } from '../storage/backup';
 import { wipeDrafts } from '../storage/draft';
 import { Vault, WrongPassphraseError } from '../storage/vault';
 import { forgetCamera } from './camera';
-import { clear, errorMessage, h, pickFile } from './dom';
+import { clear, download, errorMessage, h, pickFile } from './dom';
 import { icon } from './icons';
 import { passphraseField } from './passphrase';
 import { emit, formatDate, state, wipeSession } from './state';
 import { toast } from './toast';
 
 const IDLE_LOCK_MS = 15 * 60_000;
+/** How long before the idle lock a visible page warns about it. */
+const IDLE_WARN_MS = 60_000;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let warnTimer: ReturnType<typeof setTimeout> | undefined;
+let idleDeadline = 0;
+let idleWarning: HTMLElement | null = null;
+
+function hideIdleWarning(): void {
+  idleWarning?.remove();
+  idleWarning = null;
+}
+
+/**
+ * One minute before the lock, a page someone can see says so. A hidden page gets no
+ * warning: nobody is there to read it, and locking an unattended registro is the point.
+ */
+function showIdleWarning(): void {
+  if (idleWarning || !state.vault || document.visibilityState !== 'visible') return;
+  idleWarning = h(
+    'div',
+    { class: 'idle-warning', role: 'alert' },
+    icon('lock'),
+    h('span', null, 'El registro se bloqueará en un minuto por inactividad, y las fotos abiertas se borrarán de la memoria.'),
+    // Any tap or key re-arms the timer; this button is just the obvious one.
+    h('button', { type: 'button', class: 'btn btn-sm', onclick: () => armIdleLock() }, 'Seguir usándolo'),
+  );
+  document.body.append(idleWarning);
+}
 
 function armIdleLock(): void {
   clearTimeout(idleTimer);
+  clearTimeout(warnTimer);
+  hideIdleWarning();
+  idleDeadline = Date.now() + IDLE_LOCK_MS;
+  warnTimer = setTimeout(showIdleWarning, IDLE_LOCK_MS - IDLE_WARN_MS);
   idleTimer = setTimeout(() => {
     if (!state.vault) return;
     // Never pull the key out from under an export that is writing its record.
@@ -26,6 +57,35 @@ function armIdleLock(): void {
 }
 for (const ev of ['pointerdown', 'keydown'] as const) {
   addEventListener(ev, () => state.vault && armIdleLock(), { passive: true });
+}
+// Coming back to the tab in the last minute: the warning is due now.
+document.addEventListener('visibilitychange', () => {
+  if (state.vault && idleDeadline && Date.now() >= idleDeadline - IDLE_WARN_MS) showIdleWarning();
+});
+
+// ───────────── backups ─────────────
+
+/** Downloads a backup of the unlocked registro. Resolves false if it couldn't. */
+export async function downloadBackupNow(): Promise<boolean> {
+  const vault = state.vault;
+  if (!vault) return false;
+  try {
+    const { blob, name } = await exportBackup(vault);
+    download(blob, name);
+    toast('Copia de seguridad descargada. Guárdala fuera de este dispositivo.');
+    return true;
+  } catch (err) {
+    toast(`No se ha podido hacer la copia de seguridad: ${errorMessage(err)}.`, 'error');
+    return false;
+  }
+}
+
+/** Recorded copies made since the last backup: they exist only on this device. */
+export async function unbackedCount(): Promise<number> {
+  const vault = state.vault;
+  if (!vault) return 0;
+  const [{ entries }, last] = await Promise.all([vault.readEntries(), lastBackupAt()]);
+  return entries.filter((e) => last === null || e.createdAt > last).length;
 }
 
 export async function refreshVaultFlags(): Promise<void> {
@@ -51,6 +111,9 @@ export function lockVault(): void {
   state.vault?.lock();
   state.vault = null;
   clearTimeout(idleTimer);
+  clearTimeout(warnTimer);
+  idleDeadline = 0;
+  hideIdleWarning();
   wipeSession();
   emit('vault');
 }
@@ -339,6 +402,13 @@ export async function startRestore(): Promise<void> {
               h('strong', null, 'Este navegador ya tiene otro registro'),
               deviceEntries ? `, con ${copies(deviceEntries)}. ` : '. ',
               'Restaurar lo sustituye: sus copias anotadas y el DNI guardado se borrarán de aquí. Dos registros no se pueden juntar, porque cada uno firma sus copias con su propio secreto.',
+              ' ',
+              // Replacing can't be undone, but the registro being replaced can be kept in a file first.
+              state.vault
+                ? h('button', { type: 'button', class: 'link', 'data-backup-current': '', onclick: () => void downloadBackupNow() }, 'Descargar antes una copia de seguridad de este registro')
+                : deviceEntries
+                  ? 'Si quieres conservarlo, desbloquéalo y descarga antes su copia de seguridad.'
+                  : null,
             ),
           )
         : relation === 'same'

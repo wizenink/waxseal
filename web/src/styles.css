@@ -1548,6 +1548,29 @@ details.more > .toggle-row:first-of-type {
   gap: 24px;
   align-items: start;
 }
+.trace-in {
+  display: grid;
+  gap: 16px;
+}
+.trace-lookup {
+  display: grid;
+  gap: 6px;
+}
+.trace-lookup .row {
+  display: flex;
+  gap: 8px;
+}
+.trace-lookup .input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.trace-lookup .input::placeholder {
+  text-transform: none;
+}
+.trace-lock .note-record {
+  margin-bottom: 20px;
+}
 .trace-out {
   display: grid;
   gap: 14px;
@@ -1840,6 +1863,40 @@ details.more > .toggle-row:first-of-type {
   transition:
     opacity 180ms,
     transform 180ms;
+}
+
+/* One minute before the idle lock. At the top, so it never sits under a toast. */
+.idle-warning {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px 10px 14px;
+  border-left: 3px solid var(--warn);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  box-shadow: var(--shadow-2);
+  transform: translateX(-50%);
+  animation: fade 200ms var(--ease);
+}
+.idle-warning > .icon {
+  flex: none;
+  color: var(--warn);
+}
+.idle-warning .btn {
+  flex: none;
+}
+@media (max-width: 560px) {
+  .idle-warning {
+    flex-wrap: wrap;
+  }
 }
 
 /* ───────────── intro ───────────── */

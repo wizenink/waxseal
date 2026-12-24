@@ -118,6 +118,13 @@ test('another registro is replaced only after a clear warning', async ({ page, b
   await expect(warning).toContainText('se borrarán de aquí');
   await expect(dialog(other).getByRole('button', { name: 'Sustituir y restaurar' })).toBeVisible();
 
+  // The registro about to be replaced can be saved first, from the warning itself.
+  const [saved] = await Promise.all([other.waitForEvent('download'), warning.getByRole('button', { name: 'Descargar antes una copia de seguridad de este registro' }).click()]);
+  const savedJson = JSON.parse(await (await import('node:fs/promises')).readFile(await saved.path(), 'utf8'));
+  expect(savedJson.ledger).toHaveLength(1);
+  expect(savedJson.header).not.toEqual(JSON.parse(backup.bytes.toString('utf8')).header);
+  await expect(dialog(other)).toBeVisible();
+
   await confirmRestore(other);
   await expect(dialog(other)).not.toBeVisible({ timeout: 30_000 });
   await expect(other.locator('.pill')).toContainText('Registro activo');
