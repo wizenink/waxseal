@@ -9,7 +9,7 @@ interface Hook {
     restarts: number;
     release(): boolean;
   };
-  state: { sides: Record<string, { width: number; height: number; quarter: number } | undefined>; step: number; entity: string; side: string; session: number };
+  state: { sides: Record<string, { width: number; height: number; quarter: number; key: string; frame: { cx: number; cy: number; width: number; angle: number }; boxes: { kind: string; on: boolean }[] } | undefined>; step: number; entity: string; side: string; session: number };
 }
 declare global {
   interface Window {

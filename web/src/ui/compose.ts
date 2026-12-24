@@ -6,7 +6,8 @@ import { NOT_LOADED, type IdentityResult, type PdfPage, type ProcessResult, type
 import { DNI_MODELS, flatten, MODEL_ORDER, type DniModel } from '../presets';
 import { clearDraft, loadDraft, saveDraft } from '../storage/draft';
 import type { LedgerEntry } from '../storage/vault';
-import { cameraAvailable, capturePhoto, closeCamera } from './camera';
+import { cameraAvailable, capturePhoto, closeCamera, type GuideFrame } from './camera';
+import { copyIdButton } from './copy';
 import { clear, coarsePointer, download, errorMessage, explain, h, nextId, pickFile, revokeAllUrls, type Child } from './dom';
 import { icon, modelArt, type IconName } from './icons';
 import { LatestOnly } from './scheduler';
@@ -134,7 +135,17 @@ export function createCompose(): HTMLElement {
     delete state.sides[side];
   }
 
-  async function loadSide(side: Side, file: Blob, meta?: SavedMeta): Promise<boolean> {
+  /**
+   * The camera's guide box as a frame on the decoded photo, so step 1 opens with the card
+   * already lined up. Ignored if it doesn't land on the photo.
+   */
+  function guideFrame(g: GuideFrame, width: number, height: number): Frame | null {
+    const f = { cx: g.cx * width, cy: g.cy * height, width: g.width * width, angle: 0 };
+    const inside = f.cx > 0 && f.cx < width && f.cy > 0 && f.cy < height && f.width >= 48 && f.width <= Math.hypot(width, height) * 1.5;
+    return inside ? f : null;
+  }
+
+  async function loadSide(side: Side, file: Blob, meta?: SavedMeta, guide?: GuideFrame | null): Promise<boolean> {
     if (file.type && !file.type.startsWith('image/')) {
       toast('Ese archivo no es una imagen.', 'error');
       return false;
@@ -158,6 +169,8 @@ export function createCompose(): HTMLElement {
         preview: null,
       };
       const fitted = meta ? fitMeta(meta, r.width, r.height) : null;
+      const guided = !meta && guide ? guideFrame(guide, r.width, r.height) : null;
+      if (guided) s.frame = guided;
       if (fitted) {
         if (fitted.model && fitted.model in DNI_MODELS) state.model = fitted.model;
         Object.assign(s, { frame: fitted.frame, quarter: fitted.quarter, fine: fitted.fine, boxes: fitted.boxes });
@@ -201,7 +214,7 @@ export function createCompose(): HTMLElement {
       const r = await capturePhoto(side === 'front' ? 'Anverso' : 'Reverso', `${side === 'front' ? 'anverso' : 'reverso'}.jpg`);
       if (session !== state.session) return; // locked or finished meanwhile
       if (r.kind === 'photo') {
-        await loadSide(side, r.file);
+        await loadSide(side, r.file, undefined, r.guide);
         return;
       }
       if (r.kind === 'cancel') return;
@@ -211,9 +224,18 @@ export function createCompose(): HTMLElement {
     if (file) await loadSide(side, file);
   }
 
-  function acceptFile(file: File): void {
-    const target: Side = !state.sides[state.side] ? state.side : !state.sides.front ? 'front' : !state.sides.back ? 'back' : state.side;
-    void loadSide(target, file);
+  /** Drop and paste fill the side on screen if it's empty, then the missing side, then replace. */
+  async function acceptFile(file: File): Promise<void> {
+    const shown = state.side;
+    const target: Side = !state.sides[shown] ? shown : !state.sides.front ? 'front' : !state.sides.back ? 'back' : shown;
+    if ((await loadSide(target, file)) && target !== shown) toast(`Añadida como ${SIDE_LABEL[target].toLowerCase()}.`);
+  }
+
+  function removeSide(side: Side): void {
+    releaseSide(side);
+    state.side = side;
+    emit('sides');
+    toast(`${SIDE_LABEL[side]} quitado.`);
   }
 
   async function useSavedCard(): Promise<void> {
@@ -265,14 +287,14 @@ export function createCompose(): HTMLElement {
     e.preventDefault();
     stage.setDragging(false);
     const file = e.dataTransfer?.files[0];
-    if (file) acceptFile(file);
+    if (file) void acceptFile(file);
   });
   document.addEventListener('paste', (e) => {
     if (state.view !== 'new') return;
     const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
     if (!file) return;
     e.preventDefault();
-    acceptFile(file);
+    void acceptFile(file);
   });
 
   // ───────────── framing ─────────────
@@ -454,8 +476,13 @@ export function createCompose(): HTMLElement {
         files,
         front: results[0]?.[1].jpeg ?? null,
         logged,
+        downloaded: false,
       };
-      if (!coarsePointer()) downloadResult();
+      // On a computer the file is saved right away; the button below then offers it again.
+      if (!coarsePointer()) {
+        downloadResult();
+        state.result.downloaded = true;
+      }
       emit('result');
     } catch (err) {
       if (session === state.session) toast(`No se ha podido crear la copia: ${explain(err)}`, 'error');
@@ -744,28 +771,15 @@ export function createCompose(): HTMLElement {
           iconButton('zoomIn', 'Acercar', () => stage.zoomBy(1.15)),
           iconButton('fit', 'Ajustar al marco', () => fit(s)),
         ),
-        h('button', { type: 'button', class: 'btn btn-quiet btn-sm tool-push', onclick: () => void choose(s.side) }, 'Cambiar foto'),
+        h(
+          'div',
+          { class: 'tool-group tool-push' },
+          h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => void choose(s.side) }, 'Cambiar foto'),
+          h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => removeSide(s.side) }, `Quitar el ${SIDE_LABEL[s.side].toLowerCase()}`),
+        ),
       );
       return;
     }
-    const chips = s.boxes.map((b) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'chip',
-          'aria-pressed': String(b.on),
-          onclick: () => {
-            b.on = !b.on;
-            stage.renderBoxes();
-            renderTools();
-            requestPreview(0);
-          },
-        },
-        icon(b.on ? 'check' : 'plus'),
-        b.label,
-      ),
-    );
     const add = h(
       'button',
       {
@@ -783,7 +797,65 @@ export function createCompose(): HTMLElement {
       icon('plus'),
       'Tapar otra zona',
     );
-    clear(tools, h('span', { class: 'tools-label' }, 'Tapado'), h('div', { class: 'chips' }, chips, add));
+    // Both sides' boxes are listed, so what the reverso shows is decided on screen even by
+    // someone who never opens its tab.
+    const present = SIDES.filter((side) => state.sides[side]);
+    clear(
+      tools,
+      present.map((side) => {
+        const ss = state.sides[side]!;
+        const chips = ss.boxes.map((b) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'chip',
+              'aria-pressed': String(b.on),
+              onclick: () => {
+                b.on = !b.on;
+                if (ss !== currentSide()) return selectSide(side);
+                stage.renderBoxes();
+                renderTools();
+                requestPreview(0);
+              },
+            },
+            icon(b.on ? 'check' : 'plus'),
+            b.label,
+          ),
+        );
+        return h(
+          'div',
+          { class: 'tools-group', 'data-side': side, role: 'group', 'aria-label': `Tapado del ${SIDE_LABEL[side].toLowerCase()}` },
+          h('span', { class: 'tools-label' }, present.length > 1 ? `Tapado · ${SIDE_LABEL[side]}` : 'Tapado'),
+          h('div', { class: 'chips' }, chips, ss === s ? add : null),
+        );
+      }),
+    );
+    updateBackNote();
+  }
+
+  let backNote: HTMLElement | null = null;
+
+  /** "Zona MRZ completa" → "zona MRZ completa": acronyms keep their capitals. */
+  const lowerFirst = (s: string) => (/^\p{Lu}\p{Ll}/u.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
+
+  /** Step 2: names what stays readable on the reverso, wherever the person is looking. */
+  function updateBackNote(): void {
+    if (!backNote) return;
+    const shown = (state.sides.back?.boxes ?? []).filter((b) => b.kind !== 'custom' && !b.on).map((b) => lowerFirst(b.label));
+    backNote.hidden = shown.length === 0;
+    if (!shown.length) return clear(backNote);
+    const list = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} y ${shown.at(-1)}` : shown[0];
+    clear(
+      backNote,
+      icon('card'),
+      h(
+        'span',
+        null,
+        `En el reverso se verán: ${list}. Tápalos si quien recibe la copia no los necesita. `,
+        state.side === 'back' ? null : h('button', { type: 'button', class: 'link', onclick: () => selectSide('back') }, 'Revisar el reverso'),
+      ),
+    );
   }
 
   function actions(...children: Child[]): HTMLElement {
@@ -917,6 +989,8 @@ export function createCompose(): HTMLElement {
       requestPreview(0);
     });
     const set = (fn: () => void) => () => (fn(), requestPreview(0));
+    backNote = h('p', { class: 'note note-quiet', 'data-back-note': '' });
+    updateBackNote();
     queueMicrotask(() => {
       if (!state.entity) entity.focus({ preventScroll: true });
     });
@@ -932,6 +1006,7 @@ export function createCompose(): HTMLElement {
             h('span', null, `En el ${preset().name} de ${preset().years.toLowerCase()} la posición de los recuadros es aproximada. Comprueba que tapan la firma y el número de soporte, y arrástralos si hace falta.`),
           )
         : null,
+      backNote,
       h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Fecha'), date),
       h(
         'div',
@@ -1034,8 +1109,10 @@ export function createCompose(): HTMLElement {
     const r = state.result!;
     const files = r.files.map((f) => new File([f.blob], f.name, { type: f.blob.type }));
     const canShare = typeof navigator.canShare === 'function' && navigator.canShare({ files });
-    const label = r.format === 'jpeg' ? (files.length > 1 ? 'Descargar imágenes' : 'Descargar imagen') : 'Descargar PDF';
-    const downloadBtn = h('button', { type: 'button', class: canShare && coarsePointer() ? 'btn' : 'btn btn-primary', onclick: downloadResult }, icon('download'), label);
+    const what = r.format === 'jpeg' ? (files.length > 1 ? 'las imágenes' : 'la imagen') : 'el PDF';
+    const label = r.downloaded ? 'Descargar de nuevo' : r.format === 'jpeg' ? (files.length > 1 ? 'Descargar imágenes' : 'Descargar imagen') : 'Descargar PDF';
+    const primary = !r.downloaded && !(canShare && coarsePointer());
+    const downloadBtn = h('button', { type: 'button', class: primary ? 'btn btn-primary' : 'btn', onclick: downloadResult }, icon('download'), label);
     const share = canShare
       ? h(
           'button',
@@ -1053,7 +1130,12 @@ export function createCompose(): HTMLElement {
       h(
         'div',
         { class: 'receipt' },
-        h('div', { class: 'stamp' }, h('span', { class: 'stamp-label' }, 'ID de la copia'), h('span', { class: 'stamp-id' }, r.shortId)),
+        h(
+          'div',
+          { class: 'stamp-row' },
+          h('div', { class: 'stamp' }, h('span', { class: 'stamp-label' }, 'ID de la copia'), h('span', { class: 'stamp-id' }, r.shortId)),
+          copyIdButton(r.shortId),
+        ),
         h('p', { class: 'receipt-line' }, 'Para ', h('strong', null, r.entity), `, ${formatDate(r.date)}.`),
         r.logged
           ? h('p', { class: 'receipt-note', 'data-logged': 'yes' }, icon('check'), h('span', null, 'Anotada en el registro. Si aparece en algún sitio, Rastrear dirá para quién era.'))
@@ -1064,6 +1146,9 @@ export function createCompose(): HTMLElement {
               h('span', null, h('strong', null, 'No anotada en el registro. '), 'Rastrear podrá leer su código, pero no decir para quién era. Si la querías anotada, crea otra con el registro desbloqueado.'),
             ),
       ),
+      r.downloaded
+        ? h('p', { class: 'receipt-note', 'data-downloaded': '' }, icon('download'), h('span', null, `Descarga iniciada: busca ${what} en tu carpeta de descargas.`))
+        : null,
       h('div', { class: 'row-wrap' }, share, downloadBtn),
       h(
         'div',

@@ -206,9 +206,10 @@ export function openIntro(opts: IntroOptions): void {
   const progress = h('div', { class: 'intro-progress', 'aria-hidden': 'true' });
   const body = h('div', { class: 'intro-body' });
   const nav = h('div', { class: 'intro-nav' });
+  // A modal <dialog>: the page behind is inert, Tab stays inside, and Escape skips.
   const overlay = h(
-    'div',
-    { class: 'intro', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'intro-title' },
+    'dialog',
+    { class: 'intro', 'aria-labelledby': 'intro-title' },
     h(
       'div',
       { class: 'intro-top' },
@@ -246,7 +247,10 @@ export function openIntro(opts: IntroOptions): void {
     }
   }
 
+  let finished = false;
+
   async function finish(fromStart: boolean): Promise<void> {
+    if (finished) return;
     if (fromStart && index === panels.length - 1 && keepRecords && !state.vaultExists && setup) {
       const btn = nav.querySelector<HTMLButtonElement>('.btn-primary');
       if (btn) {
@@ -259,16 +263,24 @@ export function openIntro(opts: IntroOptions): void {
         return;
       }
     }
+    if (finished) return;
+    finished = true;
     markSeen();
     runner.cancel();
     marked?.close();
     engine.call('unload', { key: DEMO_KEY }).catch(() => {});
+    if (overlay.open) overlay.close();
     overlay.classList.add('leaving');
     setTimeout(() => overlay.remove(), reducedMotion() ? 0 : 180);
     app?.removeAttribute('inert');
     opts.onDone();
   }
 
+  overlay.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    void finish(false);
+  });
   document.body.append(overlay);
+  overlay.showModal();
   go(0);
 }

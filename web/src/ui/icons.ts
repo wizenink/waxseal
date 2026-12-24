@@ -29,6 +29,7 @@ const PATHS = {
   flash: '<path d="M13 3 6 13.5h5.5L10.5 21 18 10.5h-5.5z"/>',
   switchCamera: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><path d="M9 13.5a3 3 0 0 0 5.2 2M15 12.5a3 3 0 0 0-5.2-2"/><path d="M14.5 17.2v-1.9h-1.9M9.5 8.8v1.9h1.9"/>',
   code: '<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.01"/>',
 } as const;
 

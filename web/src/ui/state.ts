@@ -51,6 +51,8 @@ export interface ExportResult {
   files: { name: string; blob: Blob }[];
   front: Blob | null;
   logged: boolean;
+  /** Already saved by the automatic download on a computer. */
+  downloaded: boolean;
 }
 
 export const state = {

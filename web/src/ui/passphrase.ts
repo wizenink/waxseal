@@ -41,16 +41,26 @@ export interface PassphraseField {
 
 export function passphraseField(opts: { confirm: boolean; autocomplete: 'new-password' | 'current-password'; label?: string }): PassphraseField {
   const id = nextId('pass');
-  const input = h('input', { id, type: 'password', class: 'input', autocomplete: opts.autocomplete, spellcheck: 'false' });
-  const field = h('div', { class: 'field' }, h('label', { for: id }, opts.label ?? 'Contraseña'), input);
-
+  const input = h('input', { id, type: 'password', class: 'input input-revealable', autocomplete: opts.autocomplete, spellcheck: 'false', autocapitalize: 'off' });
   let confirm: HTMLInputElement | null = null;
+  // Typing a long passphrase twice on a phone keyboard, unseen, ends in mismatches. One
+  // switch shows both fields.
+  const reveal = h('button', { type: 'button', class: 'input-reveal', 'aria-pressed': 'false', 'aria-controls': id }, 'Mostrar');
+  reveal.addEventListener('click', () => {
+    const show = input.type === 'password';
+    for (const el of [input, confirm]) if (el) el.type = show ? 'text' : 'password';
+    reveal.setAttribute('aria-pressed', String(show));
+    reveal.textContent = show ? 'Ocultar' : 'Mostrar';
+  });
+  const field = h('div', { class: 'field' }, h('label', { for: id }, opts.label ?? 'Contraseña'), h('div', { class: 'input-wrap' }, input, reveal));
+
   const meter = h('div', { class: 'meter', 'data-score': '0', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
   const meterLabel = h('span', { class: 'meter-label' }, `Al menos ${MIN_PASSPHRASE} caracteres`);
 
   if (opts.confirm) {
     const cid = nextId('pass');
-    confirm = h('input', { id: cid, type: 'password', class: 'input', autocomplete: 'new-password', spellcheck: 'false' });
+    confirm = h('input', { id: cid, type: 'password', class: 'input', autocomplete: 'new-password', spellcheck: 'false', autocapitalize: 'off' });
+    reveal.setAttribute('aria-controls', `${id} ${cid}`);
     field.append(h('div', { class: 'meter-row' }, meter, meterLabel));
     input.addEventListener('input', () => {
       const s = estimate(input.value);

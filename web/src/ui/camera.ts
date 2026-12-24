@@ -8,8 +8,15 @@ import { h, clear } from './dom';
 import { icon } from './icons';
 import { rankCameras, type CameraInfo } from './lens';
 
+/** Where the guide box was on the photo: centre and width, as fractions of its width and height. */
+export interface GuideFrame {
+  cx: number;
+  cy: number;
+  width: number;
+}
+
 export type CaptureResult =
-  | { kind: 'photo'; file: File }
+  | { kind: 'photo'; file: File; guide: GuideFrame | null }
   | { kind: 'cancel' }
   /** The person asked for the camera app or the gallery instead (a fresh tap, so a file input can open). */
   | { kind: 'native' }
@@ -91,6 +98,7 @@ export function capturePhoto(sideLabel: string, fileName: string): Promise<Captu
     let currentId = '';
     let torchOn = false;
     let shot: File | null = null;
+    let shotGuide: GuideFrame | null = null;
     let shotUrl = '';
     let done = false;
     let generation = 0;
@@ -100,7 +108,8 @@ export function capturePhoto(sideLabel: string, fileName: string): Promise<Captu
     const review = h('img', { class: 'camera-review', alt: `Foto del ${sideLabel.toLowerCase()}`, hidden: true });
     const status = h('p', { class: 'camera-status', role: 'status' });
     const view = h('div', { class: 'camera-view' }, video, review);
-    const guide = h('div', { class: 'camera-guide', 'aria-hidden': 'true' }, h('span', { class: 'camera-frame' }));
+    const guideBox = h('span', { class: 'camera-frame' });
+    const guide = h('div', { class: 'camera-guide', 'aria-hidden': 'true' }, guideBox);
     const head = h('div', { class: 'camera-head' });
     const bar = h('div', { class: 'camera-bar' });
     const dialog = h('dialog', { class: 'camera', 'aria-label': 'Cámara' }, view, guide, head, status, bar);
@@ -202,7 +211,7 @@ export function capturePhoto(sideLabel: string, fileName: string): Promise<Captu
           'div',
           { class: 'camera-choices camera-choices-row' },
           btn('Repetir', 'btn', retake),
-          btn('Usar foto', 'btn btn-primary', () => shot && finish({ kind: 'photo', file: shot })),
+          btn('Usar foto', 'btn btn-primary', () => shot && finish({ kind: 'photo', file: shot, guide: shotGuide })),
         ),
       );
     }
@@ -324,6 +333,7 @@ export function capturePhoto(sideLabel: string, fileName: string): Promise<Captu
       if (!w || !hgt || !stream) return;
       // The frame as shown, at the stream's full resolution. The camera app would give a
       // bigger photo, but the engine keeps at most 3200 px of it anyway.
+      const framed = guideOnVideo(w, hgt);
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = hgt;
@@ -332,11 +342,27 @@ export function capturePhoto(sideLabel: string, fileName: string): Promise<Captu
       canvas.width = canvas.height = 0;
       if (!blob || done) return;
       shot = new File([blob], fileName, { type: 'image/jpeg' });
+      shotGuide = framed;
       if (shotUrl) URL.revokeObjectURL(shotUrl);
       shotUrl = URL.createObjectURL(blob);
       review.src = shotUrl;
       video.pause();
       renderReview();
+    }
+
+    /**
+     * The guide box in the video's own pixels, as fractions. The video is letterboxed
+     * (object-fit: contain), so the box is measured against the picture, not the element.
+     */
+    function guideOnVideo(w: number, hgt: number): GuideFrame | null {
+      const v = video.getBoundingClientRect();
+      const g = guideBox.getBoundingClientRect();
+      const scale = Math.min(v.width / w, v.height / hgt);
+      if (!(scale > 0) || !(g.width > 0)) return null;
+      const left = v.left + (v.width - w * scale) / 2;
+      const top = v.top + (v.height - hgt * scale) / 2;
+      const frame = { cx: (g.left + g.width / 2 - left) / scale / w, cy: (g.top + g.height / 2 - top) / scale / hgt, width: g.width / scale / w };
+      return Object.values(frame).every(Number.isFinite) ? frame : null;
     }
 
     function retake(): void {

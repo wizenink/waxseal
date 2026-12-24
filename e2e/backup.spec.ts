@@ -33,7 +33,7 @@ test('the backup is encrypted, and the reminder tracks copies made since', async
   await expect(page.locator('[data-last-backup=never]')).toBeVisible();
 
   const file = await downloadBackup(page);
-  expect(file.name).toMatch(/^waxseal-registro-\d{4}-\d{2}-\d{2}\.json$/);
+  expect(file.name).toMatch(/^waxseal-registro-\d{4}-\d{2}-\d{2}-\d{4}\.json$/);
   const json = JSON.parse(file.bytes.toString('utf8')) as { format: string; ledger: unknown[] };
   expect(json.format).toBe('waxseal-registro');
   expect(json.ledger).toHaveLength(1);

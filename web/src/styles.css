@@ -1150,6 +1150,34 @@ details.more > .toggle-row:first-of-type {
   height: 12px;
   stroke-width: 2.5;
 }
+/* Fingers need more than the drawn 14 px handle and 22 px button: the hit area grows, the
+   drawing stays small so it doesn't hide the card. */
+.cover-handle::after,
+.cover-remove::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+@media (pointer: coarse) {
+  .cover-handle {
+    width: 18px;
+    height: 18px;
+    right: -9px;
+    bottom: -9px;
+  }
+  .cover-handle::after {
+    inset: -13px;
+  }
+  .cover-remove {
+    width: 28px;
+    height: 28px;
+    top: -14px;
+    right: -14px;
+  }
+  .cover-remove::after {
+    inset: -8px;
+  }
+}
 
 .side-tabs {
   display: flex;
@@ -1242,6 +1270,13 @@ details.more > .toggle-row:first-of-type {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.tools-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  width: 100%;
 }
 
 /* ───────────── drop zones ───────────── */
@@ -1340,6 +1375,11 @@ details.more > .toggle-row:first-of-type {
     inset 0 0 0 4px color-mix(in srgb, var(--wax) 70%, transparent);
   color: var(--wax);
 }
+.stamp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .stamp-label {
   font-size: 10.5px;
   font-weight: 700;
@@ -1426,6 +1466,31 @@ details.more > .toggle-row:first-of-type {
   top: 11px;
   color: var(--muted);
 }
+.input-wrap {
+  position: relative;
+}
+.input-revealable {
+  padding-right: 84px;
+}
+.input-reveal {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.input-reveal:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
 .search .input {
   padding-left: 36px;
 }
@@ -1455,6 +1520,11 @@ details.more > .toggle-row:first-of-type {
 .record-meta {
   font-size: 13px;
   color: var(--muted);
+}
+.record-idbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 .record-id {
   padding: 3px 7px;
@@ -1778,6 +1848,14 @@ details.more > .toggle-row:first-of-type {
   position: fixed;
   inset: 0;
   z-index: 40;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
   display: grid;
   grid-template-rows: auto 1fr auto;
   background: var(--paper);
@@ -2034,11 +2112,11 @@ details.more > .toggle-row:first-of-type {
   .record {
     grid-template-columns: 1fr auto;
   }
-  .record-id {
+  .record-idbox {
     grid-column: 1;
     justify-self: start;
   }
-  .record .icon-btn {
+  .record > .icon-btn {
     grid-row: 1 / span 2;
     grid-column: 2;
   }

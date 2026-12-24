@@ -107,8 +107,11 @@ export async function exportBackup(vault: Vault): Promise<{ blob: Blob; name: st
     ledger: ledger.map((r) => ({ id: r.id, sealed: sealedToJson(r.sealed) })),
   };
   await idb.put('meta', { at: exportedAt }, BACKUP_KEY);
-  const day = new Date(exportedAt).toISOString().slice(0, 10);
-  return { blob: new Blob([JSON.stringify(file)], { type: 'application/json' }), name: `waxseal-registro-${day}.json`, count: ledger.length };
+  // Local date and time, so two backups on the same day don't end up as "(1)".
+  const d = new Date(exportedAt);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+  return { blob: new Blob([JSON.stringify(file)], { type: 'application/json' }), name: `waxseal-registro-${stamp}.json`, count: ledger.length };
 }
 
 /** When the last backup was made on this device, if ever. */

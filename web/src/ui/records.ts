@@ -5,6 +5,7 @@ import type { LedgerEntry } from '../storage/vault';
 import { clear, download, errorMessage, h, nextId } from './dom';
 import { icon } from './icons';
 import { formatDate, on, state } from './state';
+import { copyIdButton } from './copy';
 import { toast } from './toast';
 import { openVaultDialog, startRestore, unlockForm } from './vault-ui';
 
@@ -44,7 +45,7 @@ export function createRecords(): { el: HTMLElement; show(): void } {
       'li',
       { class: 'record' },
       h('div', { class: 'record-main' }, h('span', { class: 'record-entity' }, e.entity), h('span', { class: 'record-meta' }, `${formatDate(e.date)} · ${FORMAT_NAME[e.format] ?? e.format} · ${sides}`)),
-      h('code', { class: 'record-id' }, e.shortId),
+      h('span', { class: 'record-idbox' }, h('code', { class: 'record-id' }, e.shortId), copyIdButton(e.shortId)),
       del,
     );
   }
