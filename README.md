@@ -25,6 +25,16 @@ It is a zero-backend PWA with a Spanish interface. Nothing leaves the device. Th
   PBKDF2-SHA-256 (600 000 iterations) → AES-256-GCM, with each record bound to its slot as
   additional data. It holds the secret that derives every copy's ID and, if you allow it, the
   source photos.
+- **Backups stay encrypted.** "Descargar copia de seguridad" (Registro view) saves the
+  registro exactly as stored: the header with its KDF parameters, the sealed passphrase check
+  and the sealed identity secret, plus every sealed entry. Nothing is decrypted to make it, so
+  the file is unreadable without the passphrase, and no recipient or copy ID appears in it. The
+  saved DNI photo is left out. Restoring checks the passphrase and every entry before writing
+  anything, then writes in one transaction: on a device with no registro the backup becomes it;
+  on one with the same registro, missing entries are added; another registro is replaced only
+  after a warning, because two can't be merged (each copy's ID and hidden-code layout come from
+  its own registro's secret). The Registro view counts copies made since the last backup. See
+  `web/src/storage/backup.ts`.
 - **Wiped when locked.** Locking (by hand or after 15 minutes idle), erasing or finishing a
   copy drops every photo, preview, result and decrypted record from the tab, and terminates
   the worker together with its WASM memory.
@@ -106,7 +116,12 @@ They cover, on a desktop and a touch-phone profile:
 - memory: two 48 MP photos through previews and exports stay within budget (sources at most
   3200 px, WASM heap at most 48 MiB), the engine holds no photos while the picker is open,
   and out-of-memory errors restart the engine and retry, or explain themselves;
-- the whole loop: records on, copies for two recipients, the leaked PDF traced to the right one.
+- the whole loop: records on, copies for two recipients, the leaked PDF traced to the right one;
+- the registro choice: a locked registro is flagged on step 1 and at "Crear copia"
+  ("Desbloquear y crear" records, "Crear sin anotar" doesn't), and the result says which;
+- backups: the file holds no readable recipient or ID; a second browser profile restores it
+  and traces a PDF made on the first; the same registro merges, another is replaced only after
+  a warning; non-backup files are refused and a tampered entry is skipped.
 
 Optional: [binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` on the `PATH`
 shrinks the engine from ~133 KB to ~123 KB (~54 KB gzipped). CI uses `version_134.a`.

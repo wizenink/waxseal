@@ -1,7 +1,7 @@
 // Minimal promise wrapper over IndexedDB. Two databases:
 //
 //   waxseal        the records (vault)
-//     meta   - out-of-line keys (vault header)
+//     meta   - out-of-line keys (vault header, time of the last backup)
 //     ledger - { id, sealed }   encrypted export records
 //     images - { id, sealed }   encrypted source images (opt-in)
 //
@@ -67,6 +67,23 @@ class Database<S extends string> {
   put = (store: S, value: unknown, key?: IDBValidKey) => this.tx(store, 'readwrite', (s) => s.put(value, key));
   delete = (store: S, key: IDBValidKey) => this.tx(store, 'readwrite', (s) => s.delete(key));
   clear = (store: S) => this.tx(store, 'readwrite', (s) => s.clear());
+
+  /** Runs several writes across stores in one transaction: all of them happen, or none. */
+  async batch(stores: S[], fn: (t: IDBTransaction) => void): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const t = db.transaction(stores, 'readwrite');
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'));
+      t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'));
+      try {
+        fn(t);
+      } catch (err) {
+        t.abort();
+        reject(err);
+      }
+    });
+  }
 
   /** Deletes the whole database. */
   async wipe(): Promise<void> {

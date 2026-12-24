@@ -1,13 +1,14 @@
 // Records (vault) lifecycle: setup, unlock, lock, erase. Plus the dialog and the
 // inline forms reused by onboarding and the Records view.
 
+import { BackupFileError, readBackup, relationTo, restoreBackup, type Backup, type Relation } from '../storage/backup';
 import { wipeDrafts } from '../storage/draft';
 import { Vault, WrongPassphraseError } from '../storage/vault';
 import { forgetCamera } from './camera';
-import { clear, errorMessage, h } from './dom';
+import { clear, errorMessage, h, pickFile } from './dom';
 import { icon } from './icons';
 import { passphraseField } from './passphrase';
-import { emit, state, wipeSession } from './state';
+import { emit, formatDate, state, wipeSession } from './state';
 import { toast } from './toast';
 
 const IDLE_LOCK_MS = 15 * 60_000;
@@ -204,6 +205,12 @@ export function openVaultDialog(onReady?: unknown): void {
         toast('Registro activado.');
         ready?.();
       }).el,
+      h(
+        'p',
+        { class: 'muted small' },
+        '¿Ya tenías un registro en otro dispositivo o navegador? ',
+        h('button', { type: 'button', class: 'link', onclick: () => (close(), void startRestore()) }, 'Restaurar una copia de seguridad'),
+      ),
     );
   } else if (!state.vault) {
     content = dialogShell(
@@ -258,5 +265,87 @@ export function openVaultDialog(onReady?: unknown): void {
     );
   }
   clear(dialog, content);
+  if (!dialog.open) dialog.showModal();
+}
+
+// ───────────── restore ─────────────
+
+const copies = (n: number) => `${n} ${n === 1 ? 'copia anotada' : 'copias anotadas'}`;
+
+/** Picks a backup file and walks through restoring it. */
+export async function startRestore(): Promise<void> {
+  const file = await pickFile('application/json,.json');
+  if (!file) return;
+  let backup: Backup;
+  let relation: Relation;
+  let deviceEntries: number;
+  try {
+    backup = await readBackup(file);
+    ({ relation, deviceEntries } = await relationTo(backup));
+  } catch (err) {
+    toast(`No se ha podido leer la copia de seguridad: ${err instanceof BackupFileError ? err.message : errorMessage(err)}.`, 'error');
+    return;
+  }
+  if (!dialog) {
+    dialog = h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-title' });
+    document.body.append(dialog);
+  }
+  const close = () => dialog?.close();
+  const day = backup.exportedAt ? new Date(backup.exportedAt).toISOString().slice(0, 10) : '';
+  const pass = passphraseField({ confirm: false, autocomplete: 'current-password', label: 'Contraseña de esa copia' });
+  const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  const submit = busyButton(relation === 'other' ? 'Sustituir y restaurar' : 'Restaurar', 'Restaurando…', 'btn btn-primary', async () => {
+    error.hidden = true;
+    try {
+      const r = await restoreBackup(backup, pass.value(), { replace: relation === 'other' });
+      // Another registro was open: its key and the photos made with it go.
+      if (r.relation === 'other' && state.vault) lockVault();
+      if (!state.vault) await unlockVault(pass.value());
+      state.vaultExists = true;
+      state.savedCard = await Vault.hasSavedCard();
+      emit('vault');
+      close();
+      const skipped = r.damaged ? ` ${r.damaged === 1 ? 'Una entrada estaba dañada y se ha omitido.' : `${r.damaged} entradas estaban dañadas y se han omitido.`}` : '';
+      toast(
+        (r.relation === 'same'
+          ? r.added
+            ? r.added === 1
+              ? 'Se ha añadido 1 copia anotada que faltaba.'
+              : `Se han añadido ${copies(r.added)} que faltaban.`
+            : 'No faltaba nada: el registro ya estaba al día.'
+          : `Registro restaurado, con ${copies(r.added)}.`) + skipped,
+        r.damaged ? 'error' : 'info',
+      );
+    } catch (err) {
+      error.textContent = err instanceof WrongPassphraseError ? 'Esa no es la contraseña de esta copia de seguridad.' : errorMessage(err);
+      error.hidden = false;
+      pass.input.select();
+    }
+  });
+  queueMicrotask(() => pass.input.focus());
+  clear(
+    dialog,
+    dialogShell(
+      'Restaurar el registro',
+      h('p', null, `Copia de seguridad${day ? ` del ${formatDate(day)}` : ''}, con ${copies(backup.ledger.length)}.`),
+      relation === 'other'
+        ? h(
+            'div',
+            { class: 'note', 'data-relation': 'other' },
+            icon('warning'),
+            h(
+              'span',
+              null,
+              h('strong', null, 'Este navegador ya tiene otro registro'),
+              deviceEntries ? `, con ${copies(deviceEntries)}. ` : '. ',
+              'Restaurar lo sustituye: sus copias anotadas y el DNI guardado se borrarán de aquí. Dos registros no se pueden juntar, porque cada uno firma sus copias con su propio secreto.',
+            ),
+          )
+        : relation === 'same'
+          ? h('p', { class: 'muted', 'data-relation': 'same' }, 'Es el mismo registro que tienes aquí: se añadirán las copias que falten y se mantendrán las demás.')
+          : h('p', { class: 'muted', 'data-relation': 'none' }, 'Escribe la contraseña que tenía el registro cuando hiciste la copia.'),
+      h('form', { class: 'stack' }, h('input', { type: 'text', autocomplete: 'username', value: 'waxseal', hidden: true, 'aria-hidden': 'true' }), pass.el, error, h('div', { class: 'row-end' }, submit)),
+    ),
+  );
   if (!dialog.open) dialog.showModal();
 }

@@ -5,8 +5,8 @@ import type { Side } from '../engine/protocol';
 import { deriveKey, open, openJson, PBKDF2_ITERATIONS, randomBytes, seal, sealJson, type Sealed } from './crypto';
 import { idb, wipeDatabase } from './idb';
 
-const HEADER_KEY = 'vault';
-const CHECK_PLAINTEXT = 'waxseal-vault-v1';
+export const HEADER_KEY = 'vault';
+export const CHECK_PLAINTEXT = 'waxseal-vault-v1';
 export const MIN_PASSPHRASE = 10;
 /** Upper bound on stored KDF cost, so a tampered header can't hang the tab. */
 const MAX_ITERATIONS = 10_000_000;
@@ -19,7 +19,7 @@ export function passphraseProblem(passphrase: string): 'short' | 'blank' | null 
   return null;
 }
 
-function validHeader(h: VaultHeader | undefined): h is VaultHeader {
+export function validHeader(h: VaultHeader | undefined): h is VaultHeader {
   return (
     !!h &&
     h.v === 1 &&
@@ -33,7 +33,7 @@ function validHeader(h: VaultHeader | undefined): h is VaultHeader {
   );
 }
 
-interface VaultHeader {
+export interface VaultHeader {
   v: 1;
   kdf: { name: 'PBKDF2'; hash: 'SHA-256'; iterations: number; salt: Uint8Array<ArrayBuffer> };
   /** Known plaintext: decrypting it proves the passphrase before touching any record. */
@@ -63,7 +63,7 @@ export interface LedgerEntry {
   images: LedgerImage[];
 }
 
-interface SealedRecord {
+export interface SealedRecord {
   id: string;
   sealed: Sealed;
 }
@@ -213,7 +213,7 @@ export class Vault {
   }
 }
 
-function isEntry(v: unknown): v is LedgerEntry {
+export function isEntry(v: unknown): v is LedgerEntry {
   const e = v as LedgerEntry;
   return !!e && typeof e.id === 'string' && typeof e.entity === 'string' && typeof e.payloadHex === 'string' && Array.isArray(e.images);
 }

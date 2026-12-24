@@ -1403,6 +1403,19 @@ details.more > .toggle-row:first-of-type {
   width: 100%;
 }
 
+.backup {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.backup-title {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 600;
+}
+
 .search {
   position: relative;
   max-width: 360px;

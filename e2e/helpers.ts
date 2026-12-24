@@ -260,13 +260,7 @@ export const PASS = 'caballo correcto grapa batería';
  * registro locked, as when someone comes back to the app.
  */
 export async function lockedRegistro(page: Page): Promise<void> {
-  await recordToasts(page);
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Siguiente' }).click();
-  await page.getByRole('button', { name: 'Siguiente' }).click();
-  for (const input of await page.locator('.intro input[type=password]').all()) await input.fill(PASS);
-  await page.getByRole('button', { name: 'Activar el registro y empezar' }).click();
-  await expect(page.locator('.pill')).toContainText('Registro activo', { timeout: 30_000 });
+  await enableRegistro(page);
   await page.reload();
   await page.waitForFunction(() => !!window.__waxseal);
   await expect(page.locator('.pill')).toContainText('Registro bloqueado');
@@ -293,4 +287,61 @@ export async function recordedNames(page: Page): Promise<string> {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.waitForTimeout(300);
   return (await page.getByRole('main').innerText()) ?? '';
+}
+
+/** Turns the registro on from the intro; it stays unlocked. */
+export async function enableRegistro(page: Page, passphrase = PASS): Promise<void> {
+  await recordToasts(page);
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.__waxseal);
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  for (const input of await page.locator('.intro input[type=password]').all()) await input.fill(passphrase);
+  await page.getByRole('button', { name: 'Activar el registro y empezar' }).click();
+  await expect(page.locator('.pill')).toContainText('Registro activo', { timeout: 30_000 });
+}
+
+/** Opens the Registro view without a reload (which would lock it). */
+export async function openRegistro(page: Page): Promise<void> {
+  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('link', { name: 'Registro' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Registro' })).toBeVisible();
+}
+
+/** Makes one recorded copy of the sample card for `entity`, from wherever the app is. */
+export async function recordedCopy(page: Page, entity: string): Promise<Buffer> {
+  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('link', { name: 'Nueva copia' }).click();
+  const another = page.getByRole('button', { name: 'Otra copia para otra persona' });
+  const sample = page.getByRole('button', { name: 'Probar con un DNI de ejemplo' });
+  await expect(another.or(sample)).toBeVisible();
+  if (await another.isVisible()) {
+    await page.getByRole('button', { name: 'Otra copia para otra persona' }).click();
+  } else {
+    await sample.click();
+    await expect.poll(() => loadedSides(page)).toEqual(['back', 'front']);
+    await page.getByRole('button', { name: 'Continuar' }).click();
+  }
+  await page.locator('input[data-entity]').fill(entity);
+  await page.getByRole('button', { name: 'Continuar' }).click();
+  return (await createCopy(page))[0]!.bytes;
+}
+
+/** Presses "Descargar copia de seguridad" in the Registro view and returns the file. */
+export async function downloadBackup(page: Page): Promise<{ name: string; bytes: Buffer }> {
+  await openRegistro(page);
+  const [d] = await Promise.all([page.waitForEvent('download'), page.locator('.backup').getByRole('button', { name: 'Descargar copia de seguridad' }).click()]);
+  const bytes = await (await import('node:fs/promises')).readFile(await d.path());
+  return { name: d.suggestedFilename(), bytes };
+}
+
+/** Starts a restore with `trigger` (a button that opens the file picker) and gives it `file`. */
+export async function chooseBackup(page: Page, trigger: import('@playwright/test').Locator, file: Buffer): Promise<void> {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), trigger.click()]);
+  await chooser.setFiles({ name: 'waxseal-registro.json', mimeType: 'application/json', buffer: file });
+}
+
+/** Types the passphrase into the open restore dialog and confirms. */
+export async function confirmRestore(page: Page, passphrase = PASS): Promise<void> {
+  const dialog = page.locator('dialog.sheet');
+  await dialog.locator('input[type=password]').fill(passphrase);
+  await dialog.getByRole('button', { name: /restaurar$/i }).click();
 }
