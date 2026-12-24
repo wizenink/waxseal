@@ -242,9 +242,14 @@ jobs:
           }
           # Cloudflare features that rewrite pages (Web Analytics, Rocket Loader, Email
           # Obfuscation) are project or zone settings: waiting won't fix them, so say which.
+          # Only once this build is being served: right after an upload the address can still
+          # serve the previous deployment (and answer this build's new file names with its
+          # page), which may carry a setting that has since been turned off.
+          own=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' site/dist/index.html | head -n1)
           injected() {
             local page
             page=$(curl -fsSL "$site/") || return 1
+            grep -qF "$own" <<<"$page" || return 1
             if grep -q 'cloudflareinsights' <<<"$page"; then
               echo "::error::Cloudflare Web Analytics is adding a third-party script to $site. Turn it off: Workers & Pages → $PROJECT → Metrics → Web Analytics → Disable. Then re-run this job."
             elif grep -q '/cdn-cgi/' <<<"$page"; then
