@@ -221,8 +221,15 @@ jobs:
         run: |
           sites=("$SITE_URL")
           [ "$BRANCH" = "main" ] && [ "$PAGES_DEV" != "$SITE_URL" ] && sites+=("$PAGES_DEV")
+          own=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' site/dist/index.html | head -n1)
+          # Right after an upload the address can still serve the previous deployment, which
+          # answers this build's new file names with its page (status 200). Behind a custom
+          # domain, Cloudflare's cache may keep that answer under the asset's name. So no
+          # asset is requested before the page itself is this build's.
+          live() { curl -fsSL "$site/" | grep -qF "$own"; }
+          # 0: matches. 1: not yet (retry). 2: a cache holds a wrong answer (waiting won't help).
           check() {
-            local headers code
+            local headers code got type
             for path in / /sw.js; do
               code=$(curl -s -o /dev/null -w '%{http_code}' "$site$path")
               [ "$code" = "200" ] || { echo "$site$path answered $code, not 200 (a redirect strands installed apps on old versions)"; return 1; }
@@ -237,15 +244,18 @@ jobs:
               [ "$file" = "_headers" ] && continue
               path="/$file"; [ "$file" = "index.html" ] && path="/"
               got=$(curl -fsSL "$site$path" | sha256sum | cut -d' ' -f1)
-              [ "$got" = "$sum" ] || { echo "mismatch: $file"; return 1; }
+              [ "$got" = "$sum" ] && continue
+              echo "mismatch: $file"
+              headers=$(curl -fsSI "$site$path") || return 1
+              if [[ "$file" != *.html ]] && grep -qi "^content-type: *text/html" <<<"$headers" && grep -qi "^cf-cache-status: *HIT" <<<"$headers"; then
+                echo "::error::Cloudflare's cache for $site holds a page instead of $file (kept from before this deployment was live). Purge it: Cloudflare dashboard → $site → Caching → Configuration → Purge Everything. Then re-run this job."
+                return 2
+              fi
+              return 1
             done < site/SHA256SUMS
           }
           # Cloudflare features that rewrite pages (Web Analytics, Rocket Loader, Email
           # Obfuscation) are project or zone settings: waiting won't fix them, so say which.
-          # Only once this build is being served: right after an upload the address can still
-          # serve the previous deployment (and answer this build's new file names with its
-          # page), which may carry a setting that has since been turned off.
-          own=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' site/dist/index.html | head -n1)
           injected() {
             local page
             page=$(curl -fsSL "$site/") || return 1
@@ -260,9 +270,25 @@ jobs:
           }
           # Propagation can take a little while after the upload returns.
           verify() {
+            local rc
             for attempt in 1 2 3 4 5 6 7 8 9 10; do
-              if check; then echo "Site at $site matches build ${GITHUB_SHA::12}."; return 0; fi
-              if injected; then return 1; fi
+              if live; then
+                check && rc=0 || rc=$?
+                if [ $rc = 0 ]; then
+                  echo "Site at $site matches build ${GITHUB_SHA::12}."
+                  # Two requests in a row: a HIT means Cloudflare's cache ignores
+                  # Cloudflare-CDN-Cache-Control (web/public/_headers) and can keep wrong answers.
+                  curl -fsSI "$site/$own" >/dev/null
+                  if curl -fsSI "$site/$own" | grep -qi "^cf-cache-status: *HIT"; then
+                    echo "::warning::Cloudflare's cache at $site keeps /assets/ files despite Cloudflare-CDN-Cache-Control: no-store. Check for a Cache Rule that overrides it."
+                  fi
+                  return 0
+                fi
+                [ $rc = 2 ] && return 1
+                if injected; then return 1; fi
+              else
+                echo "$site still serves the previous deployment"
+              fi
               echo "attempt $attempt failed; retrying in 15 s"; sleep 15
             done
             echo "::error::The site at $site does not match this build, redirects, or is missing security headers."

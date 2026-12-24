@@ -26,11 +26,16 @@
 # Every file under /assets/ has a content hash in its name, so it never changes: browsers may
 # keep it for a year without asking again. When a new version installs, the service worker
 # then fetches only the files that actually changed.
+# Cloudflare's own cache in front of a custom domain must not keep them, though: a name
+# asked for before its deployment is live gets the page instead (status 200, these same
+# headers), and that wrong answer would stick for a year. Pages serves from Cloudflare's
+# network anyway. Cloudflare-CDN-Cache-Control is read by Cloudflare only.
 /assets/*
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'none'
   X-Content-Type-Options: nosniff
   Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000, immutable
+  Cloudflare-CDN-Cache-Control: no-store
 
 /sw.js
   Content-Security-Policy: default-src 'none'; connect-src 'self'

@@ -19,6 +19,8 @@ test('hashed assets are cached for good; the page and the service worker are alw
   expect(script).toMatch(/assets\/index-[\w-]+\.js$/);
   const asset = (await request.get(new URL(script!, page.url()).href)).headers();
   expect(asset['cache-control']).toBe('public, max-age=31536000, immutable');
+  // Browsers keep them; Cloudflare's cache in front of a custom domain doesn't.
+  expect(asset['cloudflare-cdn-cache-control']).toBe('no-store');
   expect((await request.get('/')).headers()['cache-control'] ?? '').not.toContain('immutable');
   expect((await request.get('/sw.js')).headers()['cache-control']).toBe('no-cache');
 });
