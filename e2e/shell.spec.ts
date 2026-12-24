@@ -12,3 +12,13 @@ test('the footer links to the source code, in a new tab, without a referrer', as
   await expect(link).toHaveAttribute('target', '_blank');
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
 });
+
+test('hashed assets are cached for good; the page and the service worker are always checked', async ({ page, request }) => {
+  await openApp(page);
+  const script = await page.locator('script[src*="assets/"]').first().getAttribute('src');
+  expect(script).toMatch(/assets\/index-[\w-]+\.js$/);
+  const asset = (await request.get(new URL(script!, page.url()).href)).headers();
+  expect(asset['cache-control']).toBe('public, max-age=31536000, immutable');
+  expect((await request.get('/')).headers()['cache-control'] ?? '').not.toContain('immutable');
+  expect((await request.get('/sw.js')).headers()['cache-control']).toBe('no-cache');
+});
