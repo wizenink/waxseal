@@ -12,7 +12,7 @@
 #     account only) and CLOUDFLARE_ACCOUNT_ID.
 #   - Repository variables (optional): CF_PAGES_PROJECT (default "waxseal") and SITE_URL
 #     (your custom domain, e.g. https://waxseal.example; default the project's pages.dev
-#     address as Cloudflare reports it).
+#     address as Cloudflare reports it). With SITE_URL set, both addresses are verified.
 #   - An environment named "production" (Settings → Environments). Add required reviewers
 #     there if a deploy should wait for a manual approval. Previews use "preview", which
 #     GitHub creates on first use.
@@ -188,6 +188,7 @@ jobs:
           fi
           echo "Site: $url"
           echo "url=${url%/}" >> "$GITHUB_OUTPUT"
+          echo "pagesdev=https://$subdomain" >> "$GITHUB_OUTPUT"
 
       # --branch=main is the live site; any other branch is a preview of the same project.
       - name: Deploy to Cloudflare Pages
@@ -209,14 +210,23 @@ jobs:
           fi
           echo "url=${url%/}" >> "$GITHUB_OUTPUT"
 
-      # The site must be exactly this build, served with the security headers.
+      # The site must be exactly this build, served with the security headers. With a custom
+      # domain, the pages.dev address is checked too: apps installed from it live on that
+      # origin, and must keep getting updates there (a redirect would stop them: browsers
+      # refuse a service worker update that redirects to another origin).
       - name: Verify the deployed site
         env:
           SITE_URL: ${{ steps.deploy.outputs.url }}
+          PAGES_DEV: ${{ steps.project.outputs.pagesdev }}
         run: |
-          site="$SITE_URL"
+          sites=("$SITE_URL")
+          [ "$BRANCH" = "main" ] && [ "$PAGES_DEV" != "$SITE_URL" ] && sites+=("$PAGES_DEV")
           check() {
-            local headers
+            local headers code
+            for path in / /sw.js; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$site$path")
+              [ "$code" = "200" ] || { echo "$site$path answered $code, not 200 (a redirect strands installed apps on old versions)"; return 1; }
+            done
             headers=$(curl -fsSI "$site/") || return 1
             grep -qi "^content-security-policy:.*connect-src 'none'" <<<"$headers" || { echo "CSP missing connect-src 'none'"; return 1; }
             grep -qi "^content-security-policy:.*frame-ancestors 'none'" <<<"$headers" || { echo "CSP missing frame-ancestors"; return 1; }
@@ -230,10 +240,27 @@ jobs:
               [ "$got" = "$sum" ] || { echo "mismatch: $file"; return 1; }
             done < site/SHA256SUMS
           }
+          # Cloudflare features that rewrite pages (Web Analytics, Rocket Loader, Email
+          # Obfuscation) are project or zone settings: waiting won't fix them, so say which.
+          injected() {
+            local page
+            page=$(curl -fsSL "$site/") || return 1
+            if grep -q 'cloudflareinsights' <<<"$page"; then
+              echo "::error::Cloudflare Web Analytics is adding a third-party script to $site. Turn it off: Workers & Pages → $PROJECT → Metrics → Web Analytics → Disable. Then re-run this job."
+            elif grep -q '/cdn-cgi/' <<<"$page"; then
+              echo "::error::Cloudflare is rewriting the pages of $site (Rocket Loader, Email Obfuscation, Bot Fight Mode JavaScript detections or similar). Turn that off for this domain, then re-run this job."
+            else
+              return 1
+            fi
+          }
           # Propagation can take a little while after the upload returns.
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if check; then echo "Site at $site matches build ${GITHUB_SHA::12}."; exit 0; fi
-            echo "attempt $attempt failed; retrying in 15 s"; sleep 15
-          done
-          echo "::error::The site at $site does not match this build or is missing security headers."
-          exit 1
+          verify() {
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              if check; then echo "Site at $site matches build ${GITHUB_SHA::12}."; return 0; fi
+              if injected; then return 1; fi
+              echo "attempt $attempt failed; retrying in 15 s"; sleep 15
+            done
+            echo "::error::The site at $site does not match this build, redirects, or is missing security headers."
+            return 1
+          }
+          for site in "${sites[@]}"; do verify || exit 1; done

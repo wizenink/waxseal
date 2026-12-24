@@ -16,6 +16,7 @@ It is a zero-backend PWA with a Spanish interface. Nothing leaves the device. Th
   a response header too. The engine worker starts from a `blob:` URL, so it inherits the page
   policy on any host. The WASM is inlined, so not even the engine is fetched. The service
   worker is the only code allowed to fetch: it precaches same-origin files and nothing else.
+  Visit counts, if any, come from the host's request logs, never from the page.
 - **No framing.** `frame-ancestors 'none'` where headers are available, and the app refuses
   to run inside a frame anyway.
 - **Clean output.** Exports are re-encoded from canvas pixels, so no EXIF, GPS or thumbnails
@@ -133,9 +134,20 @@ everything, so the app works offline after the first visit.
 Every push and pull request runs `cargo fmt --check`, clippy with `-D warnings`, the tests and
 the build. Pushes to `main` also deploy. The deploy job then fetches the deployed site and fails
 unless the CSP and `nosniff` headers are present, `sw.js` is served `no-cache`, and **every
-file matches the hash of the build it just uploaded**. If you put a custom domain in front,
-turn off anything that rewrites responses (Email Obfuscation, Rocket Loader, analytics
-injection): the check will catch it, and it would break the CSP anyway.
+file matches the hash of the build it just uploaded**. Anything that rewrites responses
+(Web Analytics, Email Obfuscation, Rocket Loader, Bot Fight Mode's JavaScript detections)
+fails the check with a message naming it; it would add third-party scripts the CSP blocks.
+
+**Custom domain.** Add the domain to Cloudflare (or register it there), then in the Pages
+project → Custom domains add it, and set the repository variable `SITE_URL` to it
+(`gh variable set SITE_URL --body https://example.com`). Keep the `pages.dev` address serving
+too, without a redirect: an installed PWA belongs to the origin it was installed from, with its
+registro, and browsers refuse a service worker update that redirects to another origin, so a
+redirect would leave those installs on their old version for good. The deploy job verifies both
+addresses and fails if either redirects. Traffic numbers come from the zone's own analytics
+(domain → Analytics & Logs), computed from Cloudflare's request logs: no script in the page,
+and nothing the page sends. They cover the custom domain only, and since the app opens from its
+offline cache, they mostly count first visits plus daily update checks of `sw.js`.
 
 **Previews.** Push to a branch named `staging` (or use "Run workflow" on any branch) to
 deploy a preview to `https://<branch>.<project>.pages.dev` instead of the live site: same
