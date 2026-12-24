@@ -6,6 +6,7 @@ import { NOT_LOADED, type IdentityResult, type PdfPage, type ProcessResult, type
 import { DNI_MODELS, flatten, MODEL_ORDER, type DniModel } from '../presets';
 import { clearDraft, loadDraft, saveDraft } from '../storage/draft';
 import type { LedgerEntry } from '../storage/vault';
+import { cameraAvailable, capturePhoto, closeCamera } from './camera';
 import { clear, coarsePointer, download, errorMessage, explain, h, nextId, pickFile, revokeAllUrls, type Child } from './dom';
 import { icon, modelArt, type IconName } from './icons';
 import { LatestOnly } from './scheduler';
@@ -185,13 +186,26 @@ export function createCompose(): HTMLElement {
   }
 
   async function choose(side: Side, camera = false): Promise<void> {
-    // The camera app takes the foreground and the memory with it, and a phone may kill
-    // this tab to get it. Hand back the engine's memory first, and make sure the photos
-    // already added are in the draft, so a reload brings them back.
+    // A camera (in the page or the camera app) or a picker needs memory, and a phone may
+    // kill this tab to get it. Hand back the engine's memory first, and make sure the
+    // photos already added are in the draft, so a reload brings them back.
     void persistDraft();
     if (!state.busy) {
       previews.cancel();
       engine.release();
+    }
+    // The camera inside the page keeps this tab in front, so the phone has no reason to
+    // kill it. The camera app stays one tap away, and is used where there is no camera API.
+    if (camera && cameraAvailable()) {
+      const session = state.session;
+      const r = await capturePhoto(side === 'front' ? 'Anverso' : 'Reverso', `${side === 'front' ? 'anverso' : 'reverso'}.jpg`);
+      if (session !== state.session) return; // locked or finished meanwhile
+      if (r.kind === 'photo') {
+        await loadSide(side, r.file);
+        return;
+      }
+      if (r.kind === 'cancel') return;
+      camera = r.kind === 'native';
     }
     const file = await pickFile('image/*', camera ? 'environment' : undefined);
     if (file) await loadSide(side, file);
@@ -456,6 +470,7 @@ export function createCompose(): HTMLElement {
   // Every wipe (finish, lock, idle lock, erase) drops the photos, previews and exports.
   on('wipe', () => {
     clearTimeout(draftTimer);
+    closeCamera();
     void clearDraft().catch(() => {});
     previews.cancel();
     clearResult();

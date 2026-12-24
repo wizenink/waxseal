@@ -64,10 +64,40 @@ function serviceWorker(): Plugin {
   };
 }
 
+/**
+ * `vite preview` sends the same headers as Cloudflare Pages (web/public/_headers), so the
+ * browser tests run under the real CSP and Permissions-Policy, not just the <meta> CSP.
+ * Supports what the file uses: exact paths and a trailing `*`.
+ */
+function previewHeaders(): Plugin {
+  return {
+    name: 'waxseal:preview-headers',
+    configurePreviewServer(server) {
+      const rules: { pattern: string; headers: [string, string][] }[] = [];
+      for (const line of readFileSync(resolve(here, 'web/public/_headers'), 'utf8').split('\n')) {
+        if (!line.trim() || line.trimStart().startsWith('#')) continue;
+        if (!/^\s/.test(line)) rules.push({ pattern: line.trim(), headers: [] });
+        else {
+          const at = line.indexOf(':');
+          rules.at(-1)?.headers.push([line.slice(0, at).trim(), line.slice(at + 1).trim()]);
+        }
+      }
+      server.middlewares.use((req, res, next) => {
+        const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+        for (const { pattern, headers } of rules) {
+          const hit = pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
+          if (hit) for (const [k, v] of headers) res.setHeader(k, v);
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   root: 'web',
   base: './',
-  plugins: [wasmBase64(), relaxCspInDev(), serviceWorker()],
+  plugins: [wasmBase64(), relaxCspInDev(), serviceWorker(), previewHeaders()],
   worker: { format: 'es', plugins: () => [wasmBase64()] },
   build: {
     outDir: '../dist',

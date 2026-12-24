@@ -27,8 +27,15 @@ It is a zero-backend PWA with a Spanish interface. Nothing leaves the device. Th
 - **Wiped when locked.** Locking (by hand or after 15 minutes idle), erasing or finishing a
   copy drops every photo, preview, result and decrypted record from the tab, and terminates
   the worker together with its WASM memory.
-- **Survives a reload, briefly.** Phones kill background tabs to free memory, and opening the
-  camera puts the browser in the background. So while photos are loaded, an encrypted draft
+- **Camera inside the page.** On phones, "Hacer foto" shows the camera in the page instead of
+  handing off to the camera app, which sends the browser to the background where Android may
+  kill it. `Permissions-Policy` allows the camera for this origin only; the stream is drawn to
+  a canvas on capture and stopped when the view closes or the page is hidden. With multiple
+  rear cameras the main lens is chosen (the ultra-wide often can't focus on a card up close),
+  and a camera picked by hand is remembered in `localStorage` until "Borrar todo". If there
+  is no permission or no camera API, the camera app and the gallery are offered instead.
+- **Survives a reload, briefly.** Phones kill background tabs to free memory, for example
+  while the camera app is open. So while photos are loaded, an encrypted draft
   (AES-256-GCM, photos plus framing and settings) is kept in IndexedDB. Its key is random and
   lives in `sessionStorage`: only this tab can read it, across reloads but not after the tab
   is closed. The draft is deleted on finishing, locking or erasing, and any draft older than
@@ -52,9 +59,10 @@ crates/waxseal-core/              Rust → WASM engine (RGBA in, RGBA out; no im
   tests/stego_bench.rs            robustness benchmark on real cards (ignored by default)
 scripts/build-wasm.sh             cargo → wasm-bindgen (→ wasm-opt if installed)
 scripts/hash-dist.sh              SHA-256 of every built file, to check a deploy
-.github/workflows/deploy.yml      test, build, browser tests, deploy, verify live site
-playwright.config.ts, e2e/        browser tests (desktop and phone profiles)
-vite.config.ts                    WASM-as-base64 plugin, dev CSP relax, SW precache list
+.github/workflows/deploy.yml      test, build, browser tests, deploy (live or preview), verify
+playwright.config.ts, e2e/        browser tests (desktop and phone profiles, fake camera)
+vite.config.ts                    WASM-as-base64 plugin, dev CSP relax, SW precache list,
+                                  _headers served by `vite preview` for the tests
 web/
   index.html                      strict CSP meta, app shell
   sw-template.js                  cache-first offline service worker
@@ -83,10 +91,15 @@ npm run test:e2e   # WASM → test-mode bundle → Playwright (first: npx playwr
 ```
 
 The browser tests run the production bundle built with `--mode test` into `dist-test/`: the
-same code and CSP, plus a `window.__waxseal` hook to read engine memory and inject failures.
+same code, CSP and headers (`web/public/_headers`), plus a `window.__waxseal` hook to read engine memory and inject failures.
 They cover, on a desktop and a touch-phone profile:
 
 - both sides: adding the back keeps the front; replacing or switching sides keeps both;
+- camera (phone profile, Chromium's fake camera with three devices): both sides taken in the
+  page with no file picker and no page hide, front saved and engine empty while the back is
+  taken, retake, close and Escape, tracks stopped on close and when the page is hidden, no
+  permission or no camera API falls back to the camera app or gallery, the picked camera is
+  remembered; lens ranking for Android, iOS and Spanish labels;
 - reloads: a tab killed while the camera is open gets its photos, framing, step and settings
   back; other tabs don't; finishing, locking and the 30-minute expiry delete the draft;
 - memory: two 48 MP photos through previews and exports stay within budget (sources at most
@@ -118,11 +131,17 @@ everything, so the app works offline after the first visit.
    wait for approval.
 
 Every push and pull request runs `cargo fmt --check`, clippy with `-D warnings`, the tests and
-the build. Pushes to `main` also deploy. The deploy job then fetches the live site and fails
+the build. Pushes to `main` also deploy. The deploy job then fetches the deployed site and fails
 unless the CSP and `nosniff` headers are present, `sw.js` is served `no-cache`, and **every
 file matches the hash of the build it just uploaded**. If you put a custom domain in front,
 turn off anything that rewrites responses (Email Obfuscation, Rocket Loader, analytics
 injection): the check will catch it, and it would break the CSP anyway.
+
+**Previews.** Push to a branch named `staging` (or use "Run workflow" on any branch) to
+deploy a preview to `https://<branch>.<project>.pages.dev` instead of the live site: same
+project, same headers and checks, not indexed by search engines. The run's summary shows the
+address. Previews on `pages.dev` are public to anyone with the link; put them behind
+Cloudflare Access (project → Settings → General → Access policy) to restrict them.
 
 **Checking a deploy yourself.** Each run's summary lists the SHA-256 of every file, and the
 build is kept as an artifact for 90 days. Compare the live site with:
@@ -210,6 +229,9 @@ Spain's, published on Wikimedia Commons as public domain ("Spanish ID card (fron
 - Photos are kept at most 3200 px on the long side. That is a full 2000 px export when the
   card fills 60 % of the photo, less when it is smaller in the frame. Decoding still happens
   at full resolution first, so a very large photo briefly needs a lot of memory.
+- The in-page camera captures a video frame (up to 4K, as the browser allows), not a full
+  sensor still: a bit softer than the camera app, which stays one tap away. Lens choice relies
+  on the labels the browser reports; "Cambiar de cámara" covers phones that label oddly.
 - HEIC decoding depends on the browser (Safari yes, Chrome no).
 - Canvas anti-fingerprinting (e.g. Firefox `resistFingerprinting`) can perturb pixel reads.
 - The watermark font has no `ß`; it prints as `S`.

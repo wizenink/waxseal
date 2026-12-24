@@ -1,5 +1,8 @@
-# Builds and tests (Rust, then the app in a browser) every push and pull request;
-# deploys main to Cloudflare Pages only when everything passed.
+# Builds and tests (Rust, then the app in a browser) every push and pull request, and
+# deploys to Cloudflare Pages only when everything passed:
+#   - main → the live site;
+#   - the staging branch, or "Run workflow" on any other branch → a preview at
+#     https://<branch>.<project subdomain> (same project and headers, not indexed).
 #
 # Setup (once):
 #   - Nothing to create in Cloudflare: the deploy job creates the Pages project on its first
@@ -11,7 +14,8 @@
 #     (your custom domain, e.g. https://waxseal.example; default the project's pages.dev
 #     address as Cloudflare reports it).
 #   - An environment named "production" (Settings → Environments). Add required reviewers
-#     there if a deploy should wait for a manual approval.
+#     there if a deploy should wait for a manual approval. Previews use "preview", which
+#     GitHub creates on first use.
 #
 # Every third-party download is pinned: actions by commit SHA, tools by version + SHA-256.
 
@@ -19,7 +23,7 @@ name: Build and deploy
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request:
   workflow_dispatch:
 
@@ -124,17 +128,19 @@ jobs:
           retention-days: 90
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Pull requests never deploy (from forks they have no secrets anyway).
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
     environment:
-      name: production
-      url: ${{ steps.project.outputs.url }}
+      name: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
+      url: ${{ steps.deploy.outputs.url }}
     concurrency:
-      group: deploy-production
+      group: deploy-${{ github.ref_name }}
       cancel-in-progress: false
     env:
       PROJECT: ${{ vars.CF_PAGES_PROJECT || 'waxseal' }}
+      BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -173,22 +179,40 @@ jobs:
             *) echo "::error::Cloudflare API returned $status for project '$PROJECT' (check the token and account ID)."; exit 1 ;;
           esac
           subdomain=$(jq -er '.result.subdomain' "$body") || { echo "::error::No subdomain in the Cloudflare response."; exit 1; }
-          url="${CUSTOM_URL:-https://$subdomain}"
+          if [ "$BRANCH" = "main" ]; then
+            url="${CUSTOM_URL:-https://$subdomain}"
+          else
+            # Cloudflare's branch alias: lowercase, other characters as "-", at most 28.
+            alias=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | cut -c1-28)
+            url="https://$alias.$subdomain"
+          fi
           echo "Site: $url"
           echo "url=${url%/}" >> "$GITHUB_OUTPUT"
 
+      # --branch=main is the live site; any other branch is a preview of the same project.
       - name: Deploy to Cloudflare Pages
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_URL: ${{ steps.project.outputs.url }}
         run: |
           npx --yes "wrangler@${WRANGLER_VERSION}" pages deploy site/dist \
-            --project-name="$PROJECT" --branch=main --commit-hash="$GITHUB_SHA" --commit-dirty=true
+            --project-name="$PROJECT" --branch="$BRANCH" --commit-hash="$GITHUB_SHA" --commit-dirty=true \
+            | tee "$RUNNER_TEMP/deploy.log"
+          url="$EXPECTED_URL"
+          if [ "$BRANCH" != "main" ]; then
+            # Prefer the alias wrangler reports over the one computed above.
+            reported=$(grep -i 'alias url' "$RUNNER_TEMP/deploy.log" | grep -oE 'https://[^[:space:]]+' | head -n1 || true)
+            url="${reported:-$url}"
+            echo "### Preview of \`$BRANCH\`: $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
 
-      # The live site must be exactly this build, served with the security headers.
-      - name: Verify the live site
+      # The site must be exactly this build, served with the security headers.
+      - name: Verify the deployed site
         env:
-          SITE_URL: ${{ steps.project.outputs.url }}
+          SITE_URL: ${{ steps.deploy.outputs.url }}
         run: |
           site="$SITE_URL"
           check() {
@@ -208,8 +232,8 @@ jobs:
           }
           # Propagation can take a little while after the upload returns.
           for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if check; then echo "Live site at $site matches build ${GITHUB_SHA::12}."; exit 0; fi
+            if check; then echo "Site at $site matches build ${GITHUB_SHA::12}."; exit 0; fi
             echo "attempt $attempt failed; retrying in 15 s"; sleep 15
           done
-          echo "::error::The live site does not match this build or is missing security headers."
+          echo "::error::The site at $site does not match this build or is missing security headers."
           exit 1

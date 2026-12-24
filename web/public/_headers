@@ -1,7 +1,8 @@
 # Cloudflare Pages / Netlify response headers. Hosts that ignore this file (GitHub Pages)
 # still get the <meta> CSP in index.html, and the engine worker inherits it because it is
 # started from a blob: URL. What only headers can add: frame-ancestors (main.ts also refuses
-# to run framed), nosniff, Permissions-Policy and COOP.
+# to run framed), nosniff, Permissions-Policy and COOP. The camera is allowed for this
+# origin only: "Hacer foto" shows it inside the page (ui/camera.ts).
 #
 # /sw.js is deliberately NOT matched by the strict rules: the service worker must
 # fetch same-origin files to precache them, so it gets connect-src 'self' only.
@@ -10,7 +11,7 @@
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
 
@@ -18,7 +19,7 @@
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
 

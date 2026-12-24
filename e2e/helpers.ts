@@ -102,23 +102,78 @@ export async function photo(page: Page, width: number, height: number, seed = 1)
   return buf;
 }
 
-/** True on the touch project, where "Hacer foto" opens the camera. */
+/** True on the touch project, where "Hacer foto" opens the in-page camera. */
 export const isPhone = (page: Page) => page.evaluate(() => matchMedia('(pointer: coarse)').matches);
 
 /**
- * Adds a photo for one side the way a person does: select the side's tab, press
- * "Hacer foto" (phone) or "Elegir imagen" (desktop), answer the picker.
+ * Adds a photo for one side from a file: select the side's tab, press "Elegir imagen",
+ * answer the picker. `capture` presses "Hacer foto" and then "Usar la app de cámara"
+ * in the camera view instead, as when handing off to the phone's camera app.
  */
-export async function addPhoto(page: Page, side: 'Anverso' | 'Reverso', file: Buffer, opts: { onPickerOpen?: () => Promise<void> } = {}): Promise<void> {
+export async function addPhoto(
+  page: Page,
+  side: 'Anverso' | 'Reverso',
+  file: Buffer,
+  opts: { onPickerOpen?: () => Promise<void>; cameraApp?: boolean } = {},
+): Promise<void> {
   await page.getByRole('tab', { name: new RegExp(side) }).click();
-  const camera = await isPhone(page);
-  const button = page.getByRole('button', { name: camera ? 'Hacer foto' : 'Elegir imagen', exact: true });
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  let open: () => Promise<unknown>;
+  if (opts.cameraApp) {
+    await page.getByRole('button', { name: 'Hacer foto', exact: true }).click();
+    open = () => camera(page).getByRole('button', { name: 'Usar la app de cámara' }).first().click();
+  } else open = () => page.getByRole('button', { name: 'Elegir imagen', exact: true }).click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), open()]);
   await opts.onPickerOpen?.();
   await chooser.setFiles({ name: `${side.toLowerCase()}.jpg`, mimeType: 'image/jpeg', buffer: file });
   await expect(page.getByRole('tab', { name: new RegExp(side) }).locator('canvas.side-thumb')).toBeVisible();
   await expect(page.locator('.stage')).not.toHaveAttribute('data-busy', '');
 }
+
+/** The in-page camera view (web/src/ui/camera.ts). */
+export const camera = (page: Page) => page.getByRole('dialog', { name: 'Cámara' });
+export const cameraState = (page: Page) => camera(page).getAttribute('data-state');
+
+/** Opens the camera view for one side and waits for the live picture. */
+export async function openCamera(page: Page, side: 'Anverso' | 'Reverso'): Promise<void> {
+  await page.getByRole('tab', { name: new RegExp(side) }).click();
+  await page.getByRole('button', { name: 'Hacer foto', exact: true }).click();
+  await expect(camera(page)).toHaveAttribute('data-state', 'live');
+  await expect(camera(page).getByRole('button', { name: 'Capturar' })).toBeEnabled();
+}
+
+/** Takes a photo of one side with the in-page camera and keeps it. */
+export async function takePhoto(page: Page, side: 'Anverso' | 'Reverso', opts: { whileLive?: () => Promise<void> } = {}): Promise<void> {
+  await openCamera(page, side);
+  await opts.whileLive?.();
+  await camera(page).getByRole('button', { name: 'Capturar' }).click();
+  await expect(camera(page)).toHaveAttribute('data-state', 'review');
+  await camera(page).getByRole('button', { name: 'Usar foto' }).click();
+  await expect(camera(page)).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: new RegExp(side) }).locator('canvas.side-thumb')).toBeVisible();
+  await expect(page.locator('.stage')).not.toHaveAttribute('data-busy', '');
+}
+
+/** Keeps every camera stream the page opens in `window.__streams`, to check they are stopped. */
+export async function recordStreams(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __streams: MediaStream[] };
+    w.__streams = [];
+    const md = navigator.mediaDevices;
+    if (!md?.getUserMedia) return;
+    const original = md.getUserMedia.bind(md);
+    md.getUserMedia = async (c) => {
+      const s = await original(c);
+      w.__streams.push(s);
+      return s;
+    };
+  });
+}
+
+/** Camera tracks still running. */
+export const liveTracks = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { __streams: MediaStream[] }).__streams.flatMap((s) => s.getTracks()).filter((t) => t.readyState === 'live').length,
+  );
 
 /** Waits until the debounced draft save has written (storage/draft.ts). */
 export async function draftSaved(page: Page): Promise<void> {

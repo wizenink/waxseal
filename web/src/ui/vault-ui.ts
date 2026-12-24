@@ -3,6 +3,7 @@
 
 import { wipeDrafts } from '../storage/draft';
 import { Vault, WrongPassphraseError } from '../storage/vault';
+import { forgetCamera } from './camera';
 import { clear, errorMessage, h } from './dom';
 import { icon } from './icons';
 import { passphraseField } from './passphrase';
@@ -57,6 +58,7 @@ export async function eraseEverything(): Promise<void> {
   lockVault();
   await Vault.destroy();
   await wipeDrafts();
+  forgetCamera();
   state.vaultExists = false;
   state.savedCard = false;
   emit('vault');

@@ -2,18 +2,20 @@
 // memory for the camera app). Photos already added must come back, and only to this tab.
 
 import { expect, test } from '@playwright/test';
-import { addPhoto, ageDrafts, createCopy, draftCount, draftSaved, errorToasts, isPhone, loadedSides, openApp, photo, toasts, toCopyStep } from './helpers';
+import { addPhoto, ageDrafts, createCopy, draftCount, draftSaved, errorToasts, isPhone, loadedSides, openApp, openCamera, photo, toasts, toCopyStep } from './helpers';
 
 test('the tab is reloaded while the camera is open: the front comes back', async ({ page }) => {
   await openApp(page);
   await addPhoto(page, 'Anverso', await photo(page, 4000, 3000, 1));
   await page.getByRole('button', { name: 'Girar a la derecha' }).click();
 
-  // Open the camera for the back right away (within the save debounce): opening it must
-  // save the latest framing. Then the phone kills the tab and restores it.
-  await page.getByRole('tab', { name: /Reverso/ }).click();
-  const label = (await isPhone(page)) ? 'Hacer foto' : 'Elegir imagen';
-  await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: label, exact: true }).click()]);
+  // Open the camera (phone) or the picker (desktop) for the back right away, within the
+  // save debounce: opening it must save the latest framing. Then the tab is killed.
+  if (await isPhone(page)) await openCamera(page, 'Reverso');
+  else {
+    await page.getByRole('tab', { name: /Reverso/ }).click();
+    await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Elegir imagen', exact: true }).click()]);
+  }
   await expect.poll(() => draftCount(page)).toBe(1);
   await page.reload();
   await page.waitForFunction(() => !!window.__waxseal);
