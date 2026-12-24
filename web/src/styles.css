@@ -561,6 +561,21 @@ code {
   margin-top: 1px;
   color: var(--warn);
 }
+.note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.note-body {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+/* The registro decision before "Crear copia": a note that can't pass for fine print. */
+.note-record {
+  padding: 12px 14px;
+  border-left: 3px solid var(--warn);
+  font-size: 14px;
+}
 .note-quiet {
   background: var(--surface-2);
 }
@@ -1990,6 +2005,18 @@ details.more > .toggle-row:first-of-type {
   }
   .panel-actions .btn-primary {
     flex: 1;
+  }
+  /* Locked registro: "Crear sin anotar" and "Desbloquear y crear" stack under "Atrás". */
+  .panel-actions:has(.row-end) {
+    flex-wrap: wrap;
+  }
+  .panel-actions .row-end {
+    flex: 1 1 100%;
+    flex-direction: column-reverse;
+  }
+  .panel-actions .row-end .btn {
+    flex: none;
+    width: 100%;
   }
   .record {
     grid-template-columns: 1fr auto;

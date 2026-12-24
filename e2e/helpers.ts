@@ -252,3 +252,45 @@ export async function createCopy(page: Page): Promise<{ name: string; bytes: Buf
   page.off('download', onDownload);
   return files;
 }
+
+export const PASS = 'caballo correcto grapa batería';
+
+/**
+ * Turns the registro on from the intro, then reloads: a new page load starts with the
+ * registro locked, as when someone comes back to the app.
+ */
+export async function lockedRegistro(page: Page): Promise<void> {
+  await recordToasts(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  for (const input of await page.locator('.intro input[type=password]').all()) await input.fill(PASS);
+  await page.getByRole('button', { name: 'Activar el registro y empezar' }).click();
+  await expect(page.locator('.pill')).toContainText('Registro activo', { timeout: 30_000 });
+  await page.reload();
+  await page.waitForFunction(() => !!window.__waxseal);
+  await expect(page.locator('.pill')).toContainText('Registro bloqueado');
+}
+
+/** Loads the sample card and goes to the "Crear la copia" step for `entity`. */
+export async function sampleToCopyStep(page: Page, entity: string): Promise<void> {
+  await page.getByRole('button', { name: 'Probar con un DNI de ejemplo' }).click();
+  await expect.poll(() => loadedSides(page)).toEqual(['back', 'front']);
+  await toCopyStep(page, entity);
+}
+
+/** Answers the open registro dialog with the passphrase. */
+export async function unlockInDialog(page: Page): Promise<void> {
+  const dialog = page.locator('dialog.sheet');
+  await dialog.locator('input[type=password]').fill(PASS);
+  await dialog.getByRole('button', { name: 'Desbloquear', exact: true }).click();
+  await expect(dialog).not.toBeVisible({ timeout: 30_000 });
+}
+
+/** Names in the Registro view (opened without a reload, which would lock it). */
+export async function recordedNames(page: Page): Promise<string> {
+  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('link', { name: 'Registro' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.waitForTimeout(300);
+  return (await page.getByRole('main').innerText()) ?? '';
+}

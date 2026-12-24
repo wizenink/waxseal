@@ -181,7 +181,13 @@ function confirmErase(): void {
   );
 }
 
-export function openVaultDialog(): void {
+/**
+ * Opens the registro dialog for its current state: set up, unlock, or manage. `onReady`
+ * runs once the registro is set up or unlocked from this dialog (not if it is closed).
+ * Also used directly as a click handler, so anything but a function is ignored.
+ */
+export function openVaultDialog(onReady?: unknown): void {
+  const ready = typeof onReady === 'function' ? (onReady as () => void) : undefined;
   if (!dialog) {
     dialog = h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-title' });
     document.body.append(dialog);
@@ -196,12 +202,16 @@ export function openVaultDialog(): void {
       setupForm(() => {
         close();
         toast('Registro activado.');
+        ready?.();
       }).el,
     );
   } else if (!state.vault) {
     content = dialogShell(
       'Desbloquear el registro',
-      unlockForm(close),
+      unlockForm(() => {
+        close();
+        ready?.();
+      }),
       h('p', { class: 'muted small' }, '¿La has olvidado? ', h('button', { type: 'button', class: 'link', onclick: confirmErase }, 'Borrar el registro y empezar de cero')),
     );
   } else {

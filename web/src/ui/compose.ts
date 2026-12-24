@@ -362,6 +362,16 @@ export function createCompose(): HTMLElement {
     for (const f of state.result?.files ?? []) download(f.blob, f.name);
   }
 
+  /** Unlocks the registro, then creates the copy and records it. */
+  function unlockAndCreate(): void {
+    const session = state.session;
+    openVaultDialog(() => {
+      if (session !== state.session || state.step !== 3 || state.result) return;
+      state.saveRecord = true;
+      void createCopy();
+    });
+  }
+
   async function createCopy(): Promise<void> {
     if (state.busy) return;
     state.busy = true;
@@ -812,6 +822,22 @@ export function createCompose(): HTMLElement {
     );
   }
 
+  /** Step 1: a locked registro is better unlocked now than noticed at the last click. */
+  function lockedBanner(): Child {
+    if (state.vault || !state.vaultExists) return null;
+    return h(
+      'div',
+      { class: 'note note-record', 'data-registro': 'locked' },
+      icon('lock'),
+      h(
+        'div',
+        { class: 'note-body' },
+        h('span', null, 'Tu registro está bloqueado. Desbloquéalo para que esta copia quede anotada.'),
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: openVaultDialog }, icon('unlock'), 'Desbloquear'),
+      ),
+    );
+  }
+
   function panelCard(): Child[] {
     const has = !!state.sides.front;
     if (!has) {
@@ -823,6 +849,7 @@ export function createCompose(): HTMLElement {
       return [
         h('h2', { class: 'panel-title', tabindex: '-1' }, 'Empieza por tu DNI'),
         h('p', { class: 'lede' }, 'Una foto o un escaneo nítido. Se queda en este dispositivo y nunca se sube a ningún sitio.'),
+        lockedBanner(),
         h('ul', { class: 'tips' }, tips.map(([i, t]) => h('li', null, icon(i), h('span', null, t)))),
         actions(h('span'), h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, 'Continuar', icon('arrowRight'))),
       ];
@@ -831,6 +858,7 @@ export function createCompose(): HTMLElement {
     return [
       h('h2', { class: 'panel-title', tabindex: '-1' }, 'Encuadra tu DNI'),
       h('p', { class: 'lede' }, `Arrastra la foto hasta que ${side} llene el marco de borde a borde. Usa la rueda o pellizca para acercar.`),
+      lockedBanner(),
       modelPicker(),
       state.sides.back
         ? null
@@ -949,23 +977,35 @@ export function createCompose(): HTMLElement {
 
   function panelCopy(): Child[] {
     const sides = SIDES.filter((s) => state.sides[s]);
+    // A copy made without the registro can't be added to it later (its ID comes from a
+    // secret that only lives for this session), so this is decided here, visibly.
+    const locked = !state.vault && state.vaultExists;
     const records = state.vault
       ? toggle('Guardar en el registro', 'Para poder rastrear esta copia si se filtra.', state.saveRecord, (v) => (state.saveRecord = v))
       : h(
           'div',
-          { class: 'note note-quiet' },
-          icon(state.vaultExists ? 'lock' : 'info'),
+          { class: 'note note-record', 'data-registro': locked ? 'locked' : 'off' },
+          icon(locked ? 'lock' : 'warning'),
           h(
-            'span',
-            null,
-            state.vaultExists ? 'El registro está bloqueado, así que esta copia no se anotará. ' : 'El registro está desactivado, así que luego no podrás rastrear esta copia. ',
-            h('button', { type: 'button', class: 'link', onclick: openVaultDialog }, state.vaultExists ? 'Desbloquear' : 'Activar el registro'),
+            'div',
+            { class: 'note-body' },
+            locked
+              ? h('span', null, h('strong', null, 'Tu registro está bloqueado. '), 'Si creas la copia sin desbloquearlo, no quedará anotada y Rastrear no podrá decir para quién era.')
+              : h('span', null, h('strong', null, 'Esta copia no se podrá rastrear si se filtra. '), 'Para eso hace falta el registro: guarda para quién es cada copia, cifrado, en este dispositivo.'),
+            locked ? null : h('button', { type: 'button', class: 'btn btn-sm', onclick: openVaultDialog }, 'Activar el registro'),
           ),
         );
     const remember = state.vault
       ? toggle('Recordar este DNI', 'Guarda la foto y el encuadre, cifrados, para que la próxima vez solo tengas que escribir el destinatario.', state.rememberCard, (v) => (state.rememberCard = v))
       : null;
-    const create = h('button', { type: 'button', class: 'btn btn-primary btn-lg', disabled: state.busy, onclick: () => void createCopy() }, state.busy ? 'Creando…' : 'Crear copia');
+    const create = locked
+      ? h(
+          'div',
+          { class: 'row-end' },
+          h('button', { type: 'button', class: 'btn', disabled: state.busy, onclick: () => void createCopy() }, 'Crear sin anotar'),
+          h('button', { type: 'button', class: 'btn btn-primary btn-lg', disabled: state.busy, onclick: unlockAndCreate }, state.busy ? 'Creando…' : 'Desbloquear y crear'),
+        )
+      : h('button', { type: 'button', class: 'btn btn-primary btn-lg', disabled: state.busy, onclick: () => void createCopy() }, state.busy ? 'Creando…' : 'Crear copia');
     return [
       h('h2', { class: 'panel-title', tabindex: '-1' }, 'Crear la copia'),
       h(
@@ -1015,12 +1055,14 @@ export function createCompose(): HTMLElement {
         { class: 'receipt' },
         h('div', { class: 'stamp' }, h('span', { class: 'stamp-label' }, 'ID de la copia'), h('span', { class: 'stamp-id' }, r.shortId)),
         h('p', { class: 'receipt-line' }, 'Para ', h('strong', null, r.entity), `, ${formatDate(r.date)}.`),
-        h(
-          'p',
-          { class: 'receipt-note' },
-          icon(r.logged ? 'check' : 'info'),
-          h('span', null, r.logged ? 'Anotada en este dispositivo. Si aparece en algún sitio, Rastrear la identificará.' : 'No se ha anotado, así que solo se puede identificar por su código oculto.'),
-        ),
+        r.logged
+          ? h('p', { class: 'receipt-note', 'data-logged': 'yes' }, icon('check'), h('span', null, 'Anotada en el registro. Si aparece en algún sitio, Rastrear dirá para quién era.'))
+          : h(
+              'p',
+              { class: 'note', 'data-logged': 'no' },
+              icon('warning'),
+              h('span', null, h('strong', null, 'No anotada en el registro. '), 'Rastrear podrá leer su código, pero no decir para quién era. Si la querías anotada, crea otra con el registro desbloqueado.'),
+            ),
       ),
       h('div', { class: 'row-wrap' }, share, downloadBtn),
       h(
@@ -1056,7 +1098,7 @@ export function createCompose(): HTMLElement {
   });
   on('vault', () => {
     if (!currentSide()) renderStage();
-    if (state.step === 3 && !state.result) renderPanel();
+    if (state.step === 1 || (state.step === 3 && !state.result)) renderPanel();
   });
   on('busy', () => {
     if (state.step === 3 && !state.result) renderPanel();
